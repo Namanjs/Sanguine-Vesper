@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Sanguine Vesper</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%2397132a' stroke='%23e1bb78' d='M16 1Q-6 29 16 31Q38 29 16 1Z'/%3E%3C/svg%3E">
+<link rel="preload" href="fonts/ornate.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="preload" href="fonts/cinzel.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="stage">
+ <canvas id="view" width="512" height="288" tabindex="0" aria-label="Sanguine Vesper game"></canvas>
+ <div id="shade"></div>
+ <div id="interface">
+  <section id="hud" hidden>
+   <div id="vitals">
+    <div id="crest"></div>
+    <div id="meters"><div class="meter"><div id="rally"></div><div id="hp"></div></div><div class="meter energy"><div id="sp"></div></div></div>
+    <div id="tools"></div>
+    <div id="conditions"></div>
+   </div>
+   <div id="echoes"></div>
+   <div id="boss"><div id="bossName"></div><div class="meter"><div id="bossHp"></div></div><div class="meter poise"><div id="bossPoise"></div></div><div class="meter bleed" id="bossBleedWrap" hidden><div id="bossBleed"></div></div></div>
+   <div id="dialogue"></div>
+   <div id="prompt"></div>
+   <div id="hint"></div>
+   <div id="banner"></div>
+  </section>
+  <div id="menu"></div>
+ </div>
+ <div id="loading">
+    <svg viewBox="0 0 420 180" fill="none" stroke="currentColor" aria-hidden="true">
+     <defs>
+      <path id="spire" d="M-13 0V-41L-8 -48L0 -98L8 -48L13 -41V0M-11 -40H11M-7 -47H7M-4 -4V-29Q-4 -34 0 -36Q4 -34 4 -29V-4M0 -55V-109M-5 -103H5M-9 0V-39M9 0V-39"/>
+      <g id="abbey">
+       <use href="#spire" transform="translate(176 155) scale(1.23)"/>
+       <use href="#spire" transform="translate(143 155) scale(.82)"/>
+       <use href="#spire" transform="translate(122 155) scale(.5)"/>
+       <path d="M28 156H210M66 151L105 140L117 126M80 155L119 140M151 113Q162 108 165 76M151 121Q163 110 166 98M189 88L210 65M189 95L210 72M199 154V127L205 119L210 116M194 155V121L204 112M0 163H210M88 168H210"/>
+      </g>
+     </defs>
+     <circle cx="210" cy="87" r="72" stroke="#7a503b"/><circle cx="210" cy="87" r="67" stroke="#523130"/>
+     <use href="#abbey"/><use href="#abbey" transform="translate(420 0) scale(-1 1)"/>
+     <circle cx="210" cy="96" r="13"/><circle cx="210" cy="96" r="9"/>
+     <path d="M210 79V113M193 96H227M201 87L219 105M219 87L201 105M210 33V68M202 44H218"/>
+    </svg><div>Sanguine Vesper</div>
+   </div>
+ <pre id="err"></pre>
+</main>
+<script>
+addEventListener('error',e=>{document.getElementById('err').textContent=e.message})
+addEventListener('unhandledrejection',e=>{document.getElementById('err').textContent=e.reason?.stack||e.reason})
+</script>
+<script type="module" src="main.js"></script>
+</body>
+</html>

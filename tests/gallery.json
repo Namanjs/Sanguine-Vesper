@@ -1,0 +1,189 @@
+{
+  "width": 1536,
+  "height": 864,
+  "steps": [
+    {
+      "goto": "index.html?paused=1&mute=1"
+    },
+    {
+      "waitFor": "window.__px?.ready",
+      "timeout": 40000
+    },
+    {
+      "eval": "__px.step(72)"
+    },
+    {
+      "wait": 250
+    },
+    {
+      "shot": "captures/title.png"
+    },
+    {
+      "goto": "index.html?play=1&paused=1&mute=1"
+    },
+    {
+      "waitFor": "window.__px?.ready",
+      "timeout": 40000
+    },
+    {
+      "eval": "__px.step(58)"
+    },
+    {
+      "wait": 250
+    },
+    {
+      "shot": "captures/alley.png"
+    },
+    {
+      "goto": "index.html?demo=1&paused=1&mute=1"
+    },
+    {
+      "waitFor": "window.__px?.ready",
+      "timeout": 40000
+    },
+    {
+      "eval": "__px.step(106); __px.state().clock"
+    },
+    {
+      "wait": 240
+    },
+    {
+      "shot": "captures/parry.png"
+    },
+    {
+      "eval": "__px.step(62); __px.state().clock"
+    },
+    {
+      "wait": 240
+    },
+    {
+      "shot": "captures/visceral.png"
+    },
+    {
+      "eval": "__px.step(179); __px.state().clock"
+    },
+    {
+      "wait": 240
+    },
+    {
+      "shot": "captures/pyre.png"
+    },
+    {
+      "eval": "__px.step(654); __px.state().clock"
+    },
+    {
+      "wait": 240
+    },
+    {
+      "shot": "captures/ladder.png"
+    },
+    {
+      "eval": "__px.step(379); __px.state().clock"
+    },
+    {
+      "wait": 240
+    },
+    {
+      "shot": "captures/crypt.png"
+    },
+    {
+      "eval": "__px.step(211); __px.state().clock"
+    },
+    {
+      "wait": 240
+    },
+    {
+      "shot": "captures/morph.png"
+    },
+    {
+      "eval": "__px.step(344); __px.state().clock"
+    },
+    {
+      "wait": 240
+    },
+    {
+      "shot": "captures/shortcut.png"
+    },
+    {
+      "eval": "__px.step(108); __px.state().clock"
+    },
+    {
+      "wait": 240
+    },
+    {
+      "shot": "captures/bridge.png"
+    },
+    {
+      "eval": "__px.step(44); __px.state().clock"
+    },
+    {
+      "wait": 240
+    },
+    {
+      "shot": "captures/cleric-windup.png"
+    },
+    {
+      "eval": "__px.step(331); __px.state().clock"
+    },
+    {
+      "wait": 240
+    },
+    {
+      "shot": "captures/cleric-fury.png"
+    },
+    {
+      "eval": "__px.step(550); __px.state().clock"
+    },
+    {
+      "wait": 240
+    },
+    {
+      "shot": "captures/tombyard.png"
+    },
+    {
+      "eval": "__px.step(31); __px.state().clock"
+    },
+    {
+      "wait": 240
+    },
+    {
+      "shot": "captures/valen.png"
+    },
+    {
+      "eval": "__px.step(514); __px.state().clock"
+    },
+    {
+      "wait": 240
+    },
+    {
+      "shot": "captures/wolf.png"
+    },
+    {
+      "eval": "__px.step(155); __px.state().clock"
+    },
+    {
+      "wait": 240
+    },
+    {
+      "shot": "captures/beast.png"
+    },
+    {
+      "eval": "__px.step(419); __px.state().clock"
+    },
+    {
+      "wait": 240
+    },
+    {
+      "shot": "captures/victory.png"
+    },
+    {
+      "eval": "__px.step(103); __px.state().clock"
+    },
+    {
+      "wait": 240
+    },
+    {
+      "shot": "captures/replay.png"
+    }
+  ]
+}

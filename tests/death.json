@@ -1,0 +1,10 @@
+{"width":1536,"height":864,"steps":[
+ {"goto":"index.html?play=1&paused=1&mute=1"},{"waitFor":"window.__px?.ready","timeout":30000},
+ {"eval":"__px.input.hold('right');__px.step(680);__px.input.release('right');if(__px.state().hp!==0)throw Error('Expected death')"},{"wait":300},{"shot":"captures/death.png"},
+ {"eval":"__px.step(123);if(__px.state().hp!==100||!JSON.parse(localStorage.getItem('vesper.hunt.3')).stain)throw Error('Respawn failed');__px.state()"},
+ {"goto":"index.html?paused=1&mute=1"},{"waitFor":"window.__px?.ready","timeout":30000},
+ {"eval":"[...document.querySelectorAll('.choices button')].map(b=>b.innerText)"},
+ {"eval":"document.querySelector('[data-id=continue]').click()"},{"waitFor":"__px.state().mode==='play'","timeout":25000},
+ {"eval":"__px.step(2);__px.input.tap('step',1);__px.step(7);if(__px.state().state!=='step')throw Error('Dodge failed');__px.step(23);__px.input.tap('light',1);__px.step(6);__px.input.tap('morph',1);__px.step(6);if(!__px.state().action.morph)throw Error('Transform attack failed');__px.state()"},{"wait":180},{"shot":"captures/cleaver.png"},
+ {"eval":"__px.step(35);__px.input.tap('pause',1);__px.step(2);document.querySelector('[data-id=settings]').click();document.querySelector('[data-id=motion]').click();document.querySelector('[data-id=back]').click();document.querySelector('[data-id=play]').click();__px.input.tap('gun',1);__px.step(1);if(__px.state().shake.some(v=>v!==0))throw Error('Shake in reduced motion');__px.step(80);if(__px.state().effects)throw Error('Stale particles');__px.state()"}
+]}

@@ -1,0 +1,8 @@
+{"width":1536,"height":864,"steps":[
+ {"goto":"index.html?demo=1"},
+ {"waitFor":"window.__px?.ready","timeout":30000},
+ {"eval":"(()=>{let prev=0,run={};window.timings=run;function watch(t){let s=__px.state(),name=['Alley','Aqueduct','Bridge','Graveyard'][s.zone]+(s.boss?' '+s.phase:'');if(prev)(run[name]??=[]).push(t-prev);prev=t;if(!s.done)requestAnimationFrame(watch)}requestAnimationFrame(watch);return 'tracking'})()"},
+ {"perf":{"seconds":72}},
+ {"waitFor":"__px.state().done","timeout":30000},
+ {"eval":"Object.entries(timings).map(([area,a])=>{a.sort((x,y)=>x-y);return {area,frames:a.length,fps:+(a.length*1000/a.reduce((x,y)=>x+y,0)).toFixed(2),p95:+a[Math.floor(a.length*.95)].toFixed(2),over34:a.filter(t=>t>34).length}})"},
+ {"eval":"__px.state()"},{"shot":"shots/end-menu.png"}]}

@@ -1,0 +1,10 @@
+/captures/
+/shots/
+/dist/
+/.t0
+/brief.json
+/DECISIONS.md
+node_modules/
+*.log
+.env
+.env.*

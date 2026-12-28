@@ -1,0 +1,8 @@
+{"width":1280,"height":720,"steps":[
+ {"goto":"index.html"},{"waitFor":"window.__px?.ready","timeout":30000},
+ {"key":"ArrowDown"},{"wait":100},{"key":"Enter"},{"wait":180},{"shot":"shots/guide.png"},
+ {"key":"Escape"},{"wait":100},{"key":"Enter"},{"waitFor":"__px.state().mode==='play'","timeout":25000},
+ {"wait":420},{"shot":"shots/begin.png"},{"key":"a","action":"down"},{"wait":330},{"key":"a","action":"up"},{"wait":80},{"key":"f"},{"wait":160},{"shot":"shots/dream.png"},
+ {"eval":"__px.state()"},{"key":"Escape"},{"wait":150},{"key":"e"},{"wait":480},{"key":"j"},{"wait":600},{"mouse":{"x":700,"y":450,"action":"click","button":"right"}},{"wait":460},
+ {"key":"c"},{"wait":800},{"key":"q"},{"wait":1000},{"key":"r"},{"wait":560},
+ {"eval":"__px.state()"},{"perf":{"seconds":4}},{"key":"Escape"},{"wait":200},{"shot":"shots/paused.png"},{"eval":"__px.state().mode"}]}
