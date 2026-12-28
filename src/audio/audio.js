@@ -1,6 +1,6 @@
 // Adaptive procedural Gothic score and distinct synthesized SFX.
 // SFX and Music buses route independently to master output.
-import {makeRng} from './engine/pixelcore.js'
+import {makeRng} from '../../engine/pixelcore.js'
 export class Cathedral {
  constructor(settings){
   this.settings=settings;this.next=0;this.beat=0;this.phase=-1;this.bossId=null;this.inside=null;this.paused=false

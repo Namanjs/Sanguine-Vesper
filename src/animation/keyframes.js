@@ -1,6 +1,6 @@
 // Near shoulder and glove cels. Anchor at the rotating shoulder socket and
 // knuckle pivot so that the weapon stays on the simulated blade path.
-import {compileSprite,stamp,stampRot} from './pixelart.js'
+import {compileSprite,stamp,stampRot} from '../render/pixelart.js'
 const plate=(rows,x,y)=>compileSprite(rows.trim().split('\n'),x,y)
 const set=[
 plate(`

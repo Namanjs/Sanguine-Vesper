@@ -1,5 +1,5 @@
-import {DISTRICTS,RELICS} from './districts.js'
-import {portrait} from './engraving.js'
+import {DISTRICTS,RELICS} from '../game/districts.js'
+import {portrait} from '../render/engraving.js'
 // A woodcut route chart, indexed to world coordinates so its needle follows the hunt.
 export const arms=['Saw Cleaver','Greatblade','Chain Flail','Church Hammer','Twin Blades']
 const creatures={

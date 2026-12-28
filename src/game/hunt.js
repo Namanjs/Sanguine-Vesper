@@ -1,7 +1,7 @@
 // Fixed tick rules. All distances are art pixels and all action times are integral ticks.
-import {HunterMotion} from './hunter-motion.js'
-import {EnemyMotion} from './enemy-motion.js'
-import {BossMotion} from './boss-motion.js'
+import {HunterMotion} from '../animation/hunter-motion.js'
+import {EnemyMotion} from '../animation/enemy-motion.js'
+import {BossMotion} from '../animation/boss-motion.js'
 import {
  DISTRICTS,RELICS,MERCHANT_STOCK,ROOM_MIN_X,ROOM_MAX_X,ROOM_GROUND_Y,
  EXIT_X,SIDE_X,STAR_TARGET,

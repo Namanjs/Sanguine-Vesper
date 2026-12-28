@@ -241,14 +241,14 @@ async function openReady(cdp, url, timeoutMs = 30000) {
 async function runNodeCpuBench() {
   // Pure CPU fixed-60Hz simulation & stage tick/scene benchmark in Node (no DOM/WebGL).
   globalThis.__PX_NODE_RUN__ = true;
-  const { bake, lighting, W, H, END } = await import('./city.js');
-  const { Hunt, blank } = await import('./hunt.js');
-  const { Stage } = await import('./stage.js');
-  const { pilot } = await import('./pilot.js');
-  const { createEvents } = await import('./engine/core/events.js');
-  const { createNullRenderer } = await import('./engine/app/headless.js');
-  const { Batch } = await import('./engine/gfx/batch.js');
-  const { FxBatch } = await import('./engine/gfx/passes/fx.js');
+  const { bake, lighting, W, H, END } = await import('../src/world/city.js');
+  const { Hunt, blank } = await import('../src/game/hunt.js');
+  const { Stage } = await import('../src/render/stage.js');
+  const { pilot } = await import('../src/game/pilot.js');
+  const { createEvents } = await import('../engine/core/events.js');
+  const { createNullRenderer } = await import('../engine/app/headless.js');
+  const { Batch } = await import('../engine/gfx/batch.js');
+  const { FxBatch } = await import('../engine/gfx/passes/fx.js');
 
   const tBake0 = performance.now();
   const env = lighting(false);

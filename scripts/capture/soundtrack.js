@@ -1,7 +1,7 @@
 // Render the same synth and the same simulation events on an OfflineAudioContext clock.
-import { Cathedral } from '../audio.js'
-import { Hunt,blank } from '../hunt.js'
-import { pilot } from '../pilot.js'
+import { Cathedral } from '../../src/audio/audio.js'
+import { Hunt,blank } from '../../src/game/hunt.js'
+import { pilot } from '../../src/game/pilot.js'
 export async function soundtrack(lead,frames){
  const rate=44100,c=new OfflineAudioContext(1,Math.ceil((lead+frames)*rate/60),rate)
  const sound=new Cathedral({music:true,sound:true})

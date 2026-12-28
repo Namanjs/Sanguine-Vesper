@@ -18,7 +18,7 @@ let ff
 try{
  await ready('')
  if(process.argv[4]!=='picture'){
- await page.eval(`import('./tests/soundtrack.js').then(m=>m.soundtrack(${lead},${frames})).then(t=>globalThis.rendered=t).catch(e=>globalThis.rendered={error:e.message});true`)
+ await page.eval(`import('./scripts/capture/soundtrack.js').then(m=>m.soundtrack(${lead},${frames})).then(t=>globalThis.rendered=t).catch(e=>globalThis.rendered={error:e.message});true`)
  await page.waitFor('window.rendered',{timeout:240000})
  const track=await page.eval('rendered')
  if(track.error)throw Error(track.error)

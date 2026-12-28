@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
-import { Hunt, blank, stats } from '../hunt.js'
+import { Hunt, blank, stats } from '../../src/game/hunt.js'
 import {
   DISTRICTS, RELICS, MERCHANT_STOCK,
   ROOM_MIN_X, ROOM_MAX_X, ROOM_GROUND_Y, EXIT_X, BACK_X, SIDE_X, STAR_TARGET,
   blankDistricts, sanitizeDistricts, canExitDistrict, hasRelic
-} from '../districts.js'
+} from '../../src/game/districts.js'
 
 function makeGame(progress = blank()) {
   const events = []

@@ -1,7 +1,7 @@
 // Hand-crafted Spanish Baroque 1:1 native pixel-art blueprint compiler & Scale2x RotSprite engine.
 // Strict PixelCore Law 1: EVERY character head, portrait, armor piece, skull, ribcage, and trick/enemy
 // weapon is authored at TRUE 1:1 art-pixel density (zero scale=2 upscaling, zero external bitmaps).
-import { R_COAT, R_STEEL, R_LEATHER, R_BRASS, R_WINE, R_BONE, R_HIDE, R_FUR, R_SKIN } from './city.js'
+import { R_COAT, R_STEEL, R_LEATHER, R_BRASS, R_WINE, R_BONE, R_HIDE, R_FUR, R_SKIN } from '../world/city.js'
 
 const { cos, sin, round, floor, ceil, max, min } = Math
 

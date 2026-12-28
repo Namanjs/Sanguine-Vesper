@@ -1,5 +1,5 @@
-import {Hunt,blank} from '../hunt.js'
-import {pilot} from '../pilot.js'
+import {Hunt,blank} from '../../src/game/hunt.js'
+import {pilot} from '../../src/game/pilot.js'
 import assert from 'node:assert/strict'
 let events={},won=false, phases=new Set(), locations=new Set(), timeline=[]
 const g=new Hunt(blank(),e=>{

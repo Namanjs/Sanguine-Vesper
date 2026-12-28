@@ -8,4 +8,4 @@ for(const [frame,name] of [[106,'parry'],[168,'visceral'],[347,'pyre'],[1001,'la
  steps.push({eval:'__px.step('+(frame-previous)+'); __px.state().clock'},{wait:240},{shot:'captures/'+name+'.png'})
  previous=frame
 }
-writeFileSync('tests/gallery.json',JSON.stringify({...size,steps},null,2))
+writeFileSync('tests/browser/gallery.json',JSON.stringify({...size,steps},null,2))

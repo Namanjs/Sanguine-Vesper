@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
-import { Hunt, blank, stats, bossRank, weaponStance } from '../hunt.js'
-import { pilot } from '../pilot.js'
-import { tactics, paths, learn, cost } from '../tactics.js'
+import { Hunt, blank, stats, bossRank, weaponStance } from '../../src/game/hunt.js'
+import { pilot } from '../../src/game/pilot.js'
+import { tactics, paths, learn, cost } from '../../src/game/tactics.js'
 
 const origHuntProtoKeys = Object.getOwnPropertyNames(Hunt.prototype).sort()
 

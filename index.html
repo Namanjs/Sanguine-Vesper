@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <title>Sanguine Vesper</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%2397132a' stroke='%23e1bb78' d='M16 1Q-6 29 16 31Q38 29 16 1Z'/%3E%3C/svg%3E">
-<link rel="preload" href="fonts/ornate.ttf" as="font" type="font/ttf" crossorigin>
-<link rel="preload" href="fonts/cinzel.ttf" as="font" type="font/ttf" crossorigin>
-<link rel="stylesheet" href="style.css">
+<link rel="preload" href="assets/fonts/ornate.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="preload" href="assets/fonts/cinzel.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="stylesheet" href="assets/style.css">
 </head>
 <body>
 <main id="stage">
@@ -53,6 +53,6 @@
 addEventListener('error',e=>{document.getElementById('err').textContent=e.message})
 addEventListener('unhandledrejection',e=>{document.getElementById('err').textContent=e.reason?.stack||e.reason})
 </script>
-<script type="module" src="main.js"></script>
+<script type="module" src="src/main.js"></script>
 </body>
 </html>

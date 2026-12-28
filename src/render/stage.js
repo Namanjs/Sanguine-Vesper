@@ -1,11 +1,11 @@
-import {entrances,sanctuary,flood} from './interiors.js'
+import {entrances,sanctuary,flood} from '../world/interiors.js'
 import {regalia,remains,haunt,furnishings,windlass,fragment} from './vestments.js'
-import {createWind,createLife,createLamp,createBlades,createCritters,createCollider,bridgeLife,hash2,makeRng} from './engine/pixelcore.js'
+import {createWind,createLife,createLamp,createBlades,createCritters,createCollider,bridgeLife,hash2,makeRng} from '../../engine/pixelcore.js'
 import {human,beast} from './figures.js'
-import {EnemyMotion} from './enemy-motion.js'
-import {BossMotion} from './boss-motion.js'
-import {W,H,END,HEIGHT,clamp,lamps,stack} from './city.js'
-import {platforms,shrines,shortcuts} from './hunt.js'
+import {EnemyMotion} from '../animation/enemy-motion.js'
+import {BossMotion} from '../animation/boss-motion.js'
+import {W,H,END,HEIGHT,clamp,lamps,stack} from '../world/city.js'
+import {platforms,shrines,shortcuts} from '../game/hunt.js'
 const {abs,sin,cos,round,max,min,PI}=Math
 const glow=[1,.35,.083],scarlet=[1,.024,.019],ice=[.44,.63,1]
 const spray=[0x520d21,0x7d0e22,0xb10c22,0xe0142c,0xa30416]

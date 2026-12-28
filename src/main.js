@@ -1,13 +1,13 @@
-import {tactics,learn} from './tactics.js'
-import {sanitizeDistricts} from './districts.js'
-import {createApp} from './engine/pixelcore.js'
-import {Interface} from './interface.js'
-import {fit,view} from './display.js'
-import {W,H,END,bake,bakeInterior,stack,lighting,clamp,lamps} from './city.js'
-import {Stage} from './stage.js'
-import {Hunt,blank,key,RUNES,ARMORS,MAX_FORGE} from './hunt.js'
-import {pilot} from './pilot.js'
-import {Cathedral} from './audio.js'
+import {tactics,learn} from './game/tactics.js'
+import {sanitizeDistricts} from './game/districts.js'
+import {createApp} from '../engine/pixelcore.js'
+import {Interface} from './ui/interface.js'
+import {fit,view} from './ui/display.js'
+import {W,H,END,bake,bakeInterior,stack,lighting,clamp,lamps} from './world/city.js'
+import {Stage} from './render/stage.js'
+import {Hunt,blank,key,RUNES,ARMORS,MAX_FORGE} from './game/hunt.js'
+import {pilot} from './game/pilot.js'
+import {Cathedral} from './audio/audio.js'
 
 const node=!!globalThis.__PX_NODE_RUN__,canvas=document.getElementById('view')
 const load=(id)=>{try{return JSON.parse(localStorage.getItem(id))}catch{return null}}

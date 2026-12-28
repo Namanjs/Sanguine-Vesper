@@ -4,8 +4,12 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "start": "node serve.mjs",
-    "build": "node build.mjs",
-    "test": "node tests/combat.mjs && node tests/route.mjs"
+    "start": "node scripts/serve.mjs",
+    "build": "node scripts/build.mjs",
+    "test": "node --test --test-concurrency=1 tests/game/*.mjs",
+    "perf": "node scripts/perf.mjs"
+  },
+  "engines": {
+    "node": ">=22.12"
   }
 }

@@ -1,10 +1,10 @@
-import { Hunt, blank, stats, perches, platforms, shortcuts, weaponStance, ARTS, ARMORS, MAX_FORGE, RUNES, bossRank } from '../hunt.js'
-import { Stage } from '../stage.js'
-import { BossMotion } from '../boss-motion.js'
-import { Cathedral } from '../audio.js'
-import { createEvents } from '../engine/core/events.js'
+import { Hunt, blank, stats, perches, platforms, shortcuts, weaponStance, ARTS, ARMORS, MAX_FORGE, RUNES, bossRank } from '../../src/game/hunt.js'
+import { Stage } from '../../src/render/stage.js'
+import { BossMotion } from '../../src/animation/boss-motion.js'
+import { Cathedral } from '../../src/audio/audio.js'
+import { createEvents } from '../../engine/core/events.js'
 import assert from 'node:assert/strict'
-import { pilot } from '../pilot.js'
+import { pilot } from '../../src/game/pilot.js'
 
 const init = () => {
   let events = [], saves = []

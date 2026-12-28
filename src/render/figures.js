@@ -1,11 +1,11 @@
-import {drawStrike} from './keyframes.js'
+import {drawStrike} from '../animation/keyframes.js'
 // Hybrid SculptGrid + Hand-Crafted Baroque Pixel-Blueprint & Scale2x RotSprite Atelier.
 // Articulated body masses, limbs, flowing coats, antlers and manes animate smoothly on PixelCore's
 // integer SculptGrid (5-band chiaroscuro + selout), while focal heads, armor cuirasses, skulls,
 // skeletal ribcages, and every trick/enemy weapon stamp razor-sharp hand-pixeled blueprints.
-import { createTwoBone, solveTwoBone } from './engine/anim/ik.js'
-import { createFigure, drawDisplayList, hash2 } from './engine/pixelcore.js'
-import { clamp, R_COAT, R_STEEL, R_LEATHER, R_BRASS, R_WINE, R_BONE, R_HIDE, R_FUR, R_SKIN } from './city.js'
+import { createTwoBone, solveTwoBone } from '../../engine/anim/ik.js'
+import { createFigure, drawDisplayList, hash2 } from '../../engine/pixelcore.js'
+import { clamp, R_COAT, R_STEEL, R_LEATHER, R_BRASS, R_WINE, R_BONE, R_HIDE, R_FUR, R_SKIN } from '../world/city.js'
 import {
   INK, stamp, stampRot, compileSprite, relic, VOTIVE_BELL,
   SAW_FORMS, SWORD_FORMS, WP_PORTRAIT_CLEAVER, WP_PISTOL, PORTRAIT_PISTOL, WP_BLUNDERBUSS,

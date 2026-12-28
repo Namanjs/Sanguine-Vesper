@@ -1,7 +1,7 @@
-import {paths,cost} from './tactics.js'
-import {portrait,weaponPrint} from './engraving.js'
+import {paths,cost} from '../game/tactics.js'
+import {portrait,weaponPrint} from '../render/engraving.js'
 import {arms,chart,ledger,remembrance,ending,relicBook} from './folio.js'
-import {ARMORS,MAX_FORGE,attributes,stats,bosses,weaponStance,ARTS,RUNES,bossRank} from './hunt.js'
+import {ARMORS,MAX_FORGE,attributes,stats,bosses,weaponStance,ARTS,RUNES,bossRank} from '../game/hunt.js'
 const svg=(box,inner,cls='')=>`<svg class="${cls}" viewBox="0 0 ${box}" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true">${inner}</svg>`
 const both=(d,w)=>`<g>${d}</g><g transform="translate(${w} 0) scale(-1 1)">${d}</g>`
 const thorn=both(`<path d="M90 120C69 89 42 90 48 61C52 47 69 47 69 60C69 72 54 70 57 63M86 98C59 75 80 64 65 43C55 29 39 36 41 47M79 86C56 78 43 95 31 78C23 65 39 58 41 68C42 77 33 75 34 70M59 89Q47 99 37 94M68 104Q51 112 43 99M84 114L71 126L80 108M88 57L72 27L79 68M48 64L22 42L36 61L10 53Q16 67 30 67M65 39L53 20L57 34M15 80L26 77L18 73L0 76Z"/>

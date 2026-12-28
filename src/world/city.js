@@ -1,6 +1,6 @@
 import { bakeReflection, setFrame, layerStack, registerPalette, buildPalette, rampFrom, mixRamps, keyLight, mergeEnv,
  bakeScene, bakeOcclusion, paintSurface, formRound, formPlane, formRidged, formRelief, shapePoly, shapeRect,
- patternOf, valueNoise as N, hash2, OCC_CAST } from './engine/pixelcore.js'
+ patternOf, valueNoise as N, hash2, OCC_CAST } from '../../engine/pixelcore.js'
 import plan from './plan.json' with {type:'json'}
 export const [W,H]=plan.size, [END,HEIGHT]=plan.scene
 setFrame(W,H)
