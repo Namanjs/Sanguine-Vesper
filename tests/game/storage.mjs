@@ -23,7 +23,7 @@ function mockStore() {
  }
 }
 
-test('fresh guest gets an automatic guestId and clean start; returning guest continues', () => {
+test('fresh guest gets an automatic guestId and clean start; returning guest continues', async () => {
  const mem = mockStore()
  const first = createGuestStorage({ store: mem })
  assert.ok(validGuestId(first.guestId), 'generates valid guestId without login')
@@ -56,6 +56,7 @@ test('fresh guest gets an automatic guestId and clean start; returning guest con
  const otherGuest = createGuestStorage({ store: mockStore() })
  assert.notEqual(otherGuest.guestId, first.guestId)
  assert.equal(otherGuest.loadSave(), null)
+ assert.equal(await otherGuest.hydrateFromBackup(), null)
 })
 
 test('Hunt tracks playTicks, persistent deaths, and boss clearedAt timestamps', () => {

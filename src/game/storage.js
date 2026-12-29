@@ -207,10 +207,14 @@ export function createGuestStorage({ disabled = false, store = globalThis.localS
  }
 
  let guestId = null
+ let hadExistingGuestId = false
  if (!disabled) {
   const existing = readRaw(GUEST_KEY)
-  guestId = validGuestId(existing) ? existing : makeGuestId()
-  if (existing !== guestId) writeRaw(GUEST_KEY, guestId)
+  hadExistingGuestId = validGuestId(existing)
+  guestId = hadExistingGuestId ? existing : makeGuestId()
+  if (!hadExistingGuestId) {
+   try { store?.setItem(GUEST_KEY, JSON.stringify(guestId)) } catch {}
+  }
  }
 
  return {
@@ -238,9 +242,11 @@ export function createGuestStorage({ disabled = false, store = globalThis.localS
   async hydrateFromBackup() {
    if (disabled) return null
    const idFromBackup = await idbGet(GUEST_KEY)
-   if (validGuestId(idFromBackup) && !readRaw(GUEST_KEY)) {
+   if (!hadExistingGuestId && validGuestId(idFromBackup)) {
     guestId = idFromBackup
     try { store?.setItem(GUEST_KEY, JSON.stringify(guestId)) } catch {}
+   } else if (guestId && idFromBackup !== guestId) {
+    idbSet(GUEST_KEY, guestId)
    }
    const cur = sanitizeSave(readRaw(SAVE_KEY), guestId)
    const backed = sanitizeSave(await idbGet(SAVE_KEY), guestId)
