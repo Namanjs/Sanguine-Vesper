@@ -50,12 +50,20 @@ Keep moving right from the first lantern. Use the folded cleaver for bleed and t
 
 Fire on the gold star, or time a two-handed guard just before impact. Evade red crosses. A hollow diamond marks a kneeling enemy. Close in and face them. When the diamond fills with crimson and the wings appear, press Light to execute.
 
-Hold Down and strike to use your current technique. Vein Cut restores rally health, Crook pulls staggered infantry close, Parting Point ends in a retreat, and Vesper Bell sends waves in both directions.
+Hold Down and strike (`S + J` / `S + LMB`) to use your current weapon technique. Every weapon has a distinct art in both stances (press **Esc → Weapon techniques** for full costs and details):
+
+- **Saw Cleaver:** *Vein cut* (18 SP, rally heal & bleed) · *Crook* (24 SP, hooks lighter foes close)
+- **Greatblade:** *Parting point* (20 SP, piercing thrust & retreat) · *Vesper bell* (40 SP, armored dual shockwave)
+- **Chain Flail:** *Censer lash* (20 SP, cracks shields & posture) · *Chain sweep* (25 SP, wide crowd whip)
+- **Church Hammer:** *Sanctum strike* (22 SP, guard-breaking crush) · *Bell toll* (42 SP, armored earthshaker slam)
+- **Twin Blades:** *Mercy lunge* (16 SP, armor-piercing thrust) · *Crimson flurry* (18 SP, rapid bleed & rally rush)
+
+Connect a gamepad at any time to switch HUD prompts automatically to controller labels.
 
 Jump right from the high balcony above the alley and left from the crypt catwalk to reach the two votive bells. Ring each with F to earn runes and link the passage. At a lit bell, hold S and press F to challenge its keeper. Defeat the Groom of Ash for 25% more cleaver bleed or the Salt Sexton for 20% more greatblade posture damage. These upgrades carry into later cycles. Bind up to two runes at a lantern.
 
 The gate by Lantern I opens from the far side. Pass the pyre and descend the ladder at the end of the street. Cross the lower crypt, climb the far ladder and operate the lever just beyond it. Press F at either open gate to traverse it. On the bridge, concentrate stagger damage to break the Cleric’s arm. Defeating it lights Lantern II. The tombstones beyond it can intercept shots, and Valen’s beast form can smash them.
 
-Resting refills supplies, restores health, respawns ordinary foes and opens the Hunter’s Dream. Spend echoes to raise maximum health, stamina, melee damage or pistol and visceral damage. Lanterns, the shortcut, boss victories, purchases and death update the local save. Return to your bloodstain before dying again to recover your echoes. The ending unlocks a harder cycle that carries over your levels and echoes, plus a three-fight Boss Rush with separate progress.
+Resting refills supplies, restores health, respawns ordinary foes and opens the Hunter’s Dream. Spend echoes to raise maximum health, stamina, melee damage or pistol and visceral damage. Progress saves automatically as a local guest (mirrored to IndexedDB and flushed on pause or tab close), recording play time, deaths, boss clears and Boss Rush rank. Selecting **New Hunt** asks for confirmation before replacing an active save, and **Settings → Copy / Import Guest Save Code** lets you back up or transfer a hunt with a portable `SV1.` code. Return to your bloodstain before dying again to recover your echoes. The ending unlocks a harder cycle that carries over your levels and echoes, plus a three-fight Boss Rush with separate progress.
 
 With the PixelCore skill installed, `npm run build` creates `dist/Sanguine-Vesper.html` for offline play. Open it directly in a WebGL2 browser.

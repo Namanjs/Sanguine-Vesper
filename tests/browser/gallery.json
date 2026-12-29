@@ -42,25 +42,7 @@
       "timeout": 40000
     },
     {
-      "eval": "__px.step(106); __px.state().clock"
-    },
-    {
-      "wait": 240
-    },
-    {
-      "shot": "captures/parry.png"
-    },
-    {
-      "eval": "__px.step(62); __px.state().clock"
-    },
-    {
-      "wait": 240
-    },
-    {
-      "shot": "captures/visceral.png"
-    },
-    {
-      "eval": "__px.step(179); __px.state().clock"
+      "eval": "__px.step(580); __px.state().clock"
     },
     {
       "wait": 240
@@ -69,7 +51,7 @@
       "shot": "captures/pyre.png"
     },
     {
-      "eval": "__px.step(654); __px.state().clock"
+      "eval": "__px.step(525); __px.state().clock"
     },
     {
       "wait": 240
@@ -78,7 +60,7 @@
       "shot": "captures/ladder.png"
     },
     {
-      "eval": "__px.step(379); __px.state().clock"
+      "eval": "__px.step(341); __px.state().clock"
     },
     {
       "wait": 240
@@ -87,16 +69,25 @@
       "shot": "captures/crypt.png"
     },
     {
-      "eval": "__px.step(211); __px.state().clock"
+      "eval": "__px.step(281); __px.state().clock"
     },
     {
       "wait": 240
     },
     {
-      "shot": "captures/morph.png"
+      "shot": "captures/parry.png"
     },
     {
-      "eval": "__px.step(344); __px.state().clock"
+      "eval": "__px.step(18); __px.state().clock"
+    },
+    {
+      "wait": 240
+    },
+    {
+      "shot": "captures/visceral.png"
+    },
+    {
+      "eval": "__px.step(549); __px.state().clock"
     },
     {
       "wait": 240
@@ -105,7 +96,7 @@
       "shot": "captures/shortcut.png"
     },
     {
-      "eval": "__px.step(108); __px.state().clock"
+      "eval": "__px.step(370); __px.state().clock"
     },
     {
       "wait": 240
@@ -114,7 +105,7 @@
       "shot": "captures/bridge.png"
     },
     {
-      "eval": "__px.step(44); __px.state().clock"
+      "eval": "__px.step(66); __px.state().clock"
     },
     {
       "wait": 240
@@ -123,7 +114,7 @@
       "shot": "captures/cleric-windup.png"
     },
     {
-      "eval": "__px.step(331); __px.state().clock"
+      "eval": "__px.step(440); __px.state().clock"
     },
     {
       "wait": 240
@@ -132,7 +123,7 @@
       "shot": "captures/cleric-fury.png"
     },
     {
-      "eval": "__px.step(550); __px.state().clock"
+      "eval": "__px.step(820); __px.state().clock"
     },
     {
       "wait": 240
@@ -141,7 +132,7 @@
       "shot": "captures/tombyard.png"
     },
     {
-      "eval": "__px.step(31); __px.state().clock"
+      "eval": "__px.step(50); __px.state().clock"
     },
     {
       "wait": 240
@@ -150,7 +141,7 @@
       "shot": "captures/valen.png"
     },
     {
-      "eval": "__px.step(514); __px.state().clock"
+      "eval": "__px.step(770); __px.state().clock"
     },
     {
       "wait": 240
@@ -159,16 +150,34 @@
       "shot": "captures/wolf.png"
     },
     {
-      "eval": "__px.step(155); __px.state().clock"
+      "eval": "__px.step(968); __px.state().clock"
     },
     {
       "wait": 240
     },
     {
-      "shot": "captures/beast.png"
+      "shot": "captures/nave.png"
     },
     {
-      "eval": "__px.step(419); __px.state().clock"
+      "eval": "__px.step(282); __px.state().clock"
+    },
+    {
+      "wait": 240
+    },
+    {
+      "shot": "captures/malakor.png"
+    },
+    {
+      "eval": "__px.step(1020); __px.state().clock"
+    },
+    {
+      "wait": 240
+    },
+    {
+      "shot": "captures/malakor-p2.png"
+    },
+    {
+      "eval": "__px.step(1695); __px.state().clock"
     },
     {
       "wait": 240
@@ -177,7 +186,7 @@
       "shot": "captures/victory.png"
     },
     {
-      "eval": "__px.step(103); __px.state().clock"
+      "eval": "__px.step(35); __px.state().clock"
     },
     {
       "wait": 240

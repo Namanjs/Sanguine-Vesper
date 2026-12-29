@@ -4,7 +4,7 @@ import {appendFileSync,writeFileSync,realpathSync,mkdirSync} from 'node:fs'
 import {homedir,tmpdir} from 'node:os'
 const S=realpathSync(process.env.PIXELCORE||homedir()+'/.gemini/config/skills/pixelcore')
 const {launch}=await import(S+'/scripts/harness.mjs')
-const frames=Number(process.argv[2]||4185),lead=180
+const frames=Number(process.argv[2]||8810),lead=180
 const name=process.argv[3]||'Sanguine-Vesper'
 const base='http://localhost:'+(process.env.PX_PORT||8659)+'/'
 const file=tmpdir()+'/'+name

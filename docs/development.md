@@ -8,7 +8,7 @@ Install the PixelCore skill or set `PIXELCORE` to its directory. Run `npm run bu
 
 ## Verification
 
-`npm test` exercises the combat and progression rules, then drives an autopilot from the alley to the victory screen. For isolated attack-by-attack combat testing, hitboxes, frame stepping, and boss checks, see the [Combat Lab](lab.md) (`?lab=1`). The [demonstration](http://localhost:8659/?demo=1) uses ordinary combat inputs and does not write a save. There is no invincibility, instant damage or boss skip in the pilot.
+`npm test` exercises the combat, district, tactics, storage and progression rules, then drives an autopilot from the alley to the victory screen. Run `npm run perf` to benchmark fixed-timestep simulation and real headless WebGL2 frame times. For isolated attack-by-attack combat testing, hitboxes, frame stepping, and boss checks, see the [Combat Lab](lab.md) (`?lab=1`). The [demonstration](http://localhost:8659/?demo=1) uses ordinary combat inputs and does not write a save. There is no invincibility, instant damage or boss skip in the pilot.
 
 The developer capture tools require PixelCore, Chrome, Node 22+ and ffmpeg for video. Run the server in another terminal first. Set PX_GPU to a supported Chrome backend for the machine. The tested Linux configuration uses Vulkan.
 

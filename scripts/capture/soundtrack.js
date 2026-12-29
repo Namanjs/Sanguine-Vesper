@@ -12,7 +12,7 @@ export async function soundtrack(lead,frames){
   sound.scoreAt=(lead+i)/60
   if(i===0)sound.play('select')
   if(i>=0)g.tick(pilot(g))
-  sound.sync(g.boss?.phase||0,g.zone===1)
+  sound.sync(g.boss?.phase||0,g.zone===1||g.zone===4,g.boss?.type||null,false)
  }
  const b=await c.startRendering()
  const f=b.getChannelData(0)
