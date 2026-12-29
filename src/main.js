@@ -278,6 +278,13 @@ function stepVolume(v){
  const cur=steps.findIndex(s=>Math.abs(s-(v??1))<.05)
  return steps[(cur+1)%steps.length]
 }
+function startNewHunt(){
+ demo=false
+ const fresh=blank()
+ fresh.guestId=storage.guestId
+ if(localSave?.bestRush)fresh.bestRush=structuredClone(localSave.bestRush)
+ change(false,fresh)
+}
 function command(id){
  if(mode==='loading')return
  if(id==='tick'){audio.play('tick');return}
@@ -296,13 +303,10 @@ function command(id){
   game?.toggleRune(id.slice(5));open('dream',true);return
  }
  switch(id){
-  case 'begin':{
-   demo=false
-   const fresh=blank()
-   fresh.guestId=storage.guestId
-   if(localSave?.bestRush)fresh.bestRush=structuredClone(localSave.bestRush)
-   change(false,fresh);break
-  }
+  case 'begin':
+   if(localSave&&!demo){back=mode;open('confirmBegin');break}
+   startNewHunt();break
+  case 'confirmNewHunt':startNewHunt();break
   case 'continue':demo=false;change(false,structuredClone(localSave||blank()));break
   case 'exportSave':{
    const src=(!title&&game&&!game.p.rush)?game.p:localSave
@@ -357,7 +361,7 @@ function command(id){
    else if(mode==='workshop')open('dream')
    else if(mode==='promise')open('play')
    else if(mode==='controls'){rebinding=null;open(controlsBack)}
-   else if(mode==='guide'||mode==='settings')open(back)
+   else if(mode==='guide'||mode==='settings'||mode==='confirmBegin')open(back)
    else if(mode==='pause'||mode==='dream')open('play')
    else if(mode==='win'){if(!title)change(true);else open('title')}
    break

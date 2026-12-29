@@ -275,6 +275,17 @@ export class Cathedral {
    case 'rally':
     // Warm rising pulse distinct from vial heal
     voice(220,330,.15,.22,'triangle',0,false,.02,1200);voice(330,440,.11,.2,'sine',.03);break
+   case 'chant':
+    // Liturgical Bell Cantor buff chime + eerie minor choir swell
+    metal(392,.14,1.9,0);metal(466.16,.11,1.7,.11)
+    voice(293.66,291,.07,1.4,'triangle',.04,false,.14,1100)
+    voice(349.23,347,.055,1.45,'triangle',.1,false,.16,1200);break
+   case 'win':
+    // Solemn cathedral resolution chord + deep bronze bell
+    metal(146.83,.22,3.4,0);metal(220,.14,3.1,.08);metal(293.66,.12,2.9,.16)
+    voice(73.42,73.1,.16,3.2,'sawtooth',.04,false,.22,360)
+    voice(220,219.2,.09,3.0,'triangle',.12,false,.28,980)
+    voice(329.63,328.8,.075,2.9,'triangle',.2,false,.3,1300);break
   }
  }
 }

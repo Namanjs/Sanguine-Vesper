@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { Hunt, blank, ARTS, key as SAVE_KEY } from '../../src/game/hunt.js'
+import { Hunt, blank, ARTS, weaponStance, key as SAVE_KEY } from '../../src/game/hunt.js'
+import { Cathedral } from '../../src/audio/audio.js'
 import {
  createGuestStorage,
  sanitizeSave,
@@ -122,4 +123,22 @@ test('weapon arts outperform basic heavies in their niche and HUD labels switch 
  assert.equal(keyLabel('KeyJ', 'light', true), 'X')
  assert.equal(keyLabel('KeyU', 'gun', true), 'LB')
  assert.equal(keyLabel('KeyE', 'morph', true), 'RB')
+ for (let w = 0; w < 5; w++) {
+  for (const ext of [false, true]) {
+   const st = weaponStance(w, ext)
+   assert.ok(ARTS[st.id]?.name && ARTS[st.id]?.cost > 0, `art defined for weapon ${w} ext=${ext}`)
+  }
+ }
+})
+
+test('Cathedral synthesizes chant and win SFX events cleanly', () => {
+ let voices = 0
+ const audio = new Cathedral({ sound: true, music: true, sfxVol: 1, musicVol: 1 })
+ audio.ctx = { currentTime: 0 }
+ audio.tone = () => { voices++ }
+ audio.play('chant', 0)
+ assert.ok(voices >= 6, 'chant triggers bronze bells and choir voices')
+ const beforeWin = voices
+ audio.play('win', 0)
+ assert.ok(voices - beforeWin >= 12, 'win triggers solemn cathedral resolution chord')
 })

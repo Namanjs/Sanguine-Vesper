@@ -126,8 +126,15 @@ export class Interface {
      ['Interact / Ladders / NPC',keyLabel(k.use)+'  ·  W / S']
     ]
     inside='<div class="guide">'+guide.map(([a,b])=>`<div>${a}<kbd>${b}</kbd></div>`).join('')+'</div><p><b>Gold star</b> · Shoot during the flash. In a two-handed stance, guard just before impact. <b>Red cross</b> · Evade. <b>Silver shield</b> · Armor held.<br><b>Hollow diamond</b> · Close in and face the foe. When the center turns crimson, press Light to execute. Hold Heavy to break posture. Attack during a quickstep to rush or from above to plunge.</p>'
-    inside+='<div class="arts"><div class="minor">Hold Down + Light · Weapon techniques</div>'+['cleaver','cleaverExt','silver','reliquary'].map(id=>ARTS[id]).map((a,i)=>`<div><b>${['Folded','Extended','Silver','Reliquary'][i]} · ${a.name} · ${a.cost} SP</b> ${a.desc}</div>`).join('')+'</div>'
+    inside+='<div class="arts"><div class="minor">Hold Down + Light · Weapon techniques</div>'+arms.map((name,i)=>{
+     const a0=ARTS[weaponStance(i,false).id],a1=ARTS[weaponStance(i,true).id]
+     return `<div><b>${name}</b>${a0.name} (${a0.cost} SP) · ${a1.name} (${a1.cost} SP)</div>`
+    }).join('')+'<div><b>Full Technique Folio</b>Press Esc → Weapon techniques for effects &amp; details.</div></div>'
     rows=[['controls','Customize Controls'],['back','Back']]
+   }else if(mode==='confirmBegin'){
+    head='Begin a New Hunt?'
+    inside=`<div class="minor">${summarizeSave(save)}</div><p>Starting a new hunt will replace your saved campaign progress on this browser. Your best Boss Rush record is kept. You can copy a Guest Save Code in Settings first.</p>`
+    rows=[['back','Keep Current Hunt'],['confirmNewHunt','Erase & Begin New Hunt']]
    }else if(mode==='settings'){
     head='Settings'
     const pct=v=>Math.round((v??1)*100)+'%'
