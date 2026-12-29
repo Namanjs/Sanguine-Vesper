@@ -82,14 +82,20 @@ void main() {
   vec2 pos;
   if (type == 1 || type == 10 || type == 11 || type == 12) {
     g0 -= u_origin.xyxy;
-    pos = mix(g0.xy - 0.5, g0.zw + 0.5, c);
+    vec2 b0 = ceil(g0.xy - 0.5);
+    vec2 b1 = ceil(g0.zw - 0.5);
+    if (b0.x >= b1.x || b0.y >= b1.y) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      return;
+    }
+    pos = mix(b0, b1, c);
   } else if (type == 2) {
     g0 -= u_origin.xyxy;
     vec2 d = g0.zw - g0.xy;
     float len = length(d);
     vec2 t = len > 1e-5 ? d / len : vec2(1.0, 0.0);
     vec2 n = vec2(-t.y, t.x);
-    float r = max(a_g1.x, 0.5) + 1.5;
+    float r = a_g1.x <= 0.0 ? 1.0 : a_g1.x + 1.25;
     pos = mix(g0.xy - t * r, g0.zw + t * r, c.x) + n * (r * s.y);
   } else if (type == 4) {
     g0 -= u_origin.xyxy;
@@ -98,7 +104,16 @@ void main() {
   } else if (type == 5) {
     g0.xy -= u_origin;
     pos = g0.xy + (g0.z * vec2(1.0, max(a_g1.z, 1e-3)) + 1.0) * s;
-  } else if (type == 6 || type == 7) {
+  } else if (type == 7) {
+    g0.xy -= u_origin;
+    vec2 b0 = ceil(g0.xy - g0.zw - 0.5);
+    vec2 b1 = ceil(g0.xy + g0.zw - 0.5);
+    if (b0.x >= b1.x || b0.y >= b1.y) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      return;
+    }
+    pos = mix(b0, b1, c);
+  } else if (type == 6) {
     g0.xy -= u_origin;
     pos = g0.xy + (g0.zw + 1.0) * s;
   } else if (type == 9) {
@@ -266,7 +281,32 @@ void main() {
   vec2 p = gl_FragCoord.xy;
   int type = v_flags.x;
   float a = v_color.a;
+  if (type == 1 && v_flags.w == 0 && v_g5.x <= 0.5 && (v_flags.z & 3) == 0 && v_flags.y != 2) {
+    vec3 c = srgbToLinear(v_color.rgb) * v_g1.y;
+    o = vec4(c * a, v_flags.y != 0 ? 0.0 : a * (1.0 - v_g5.z));
+    return;
+  }
+  ivec2 px = ivec2(p);
   float shadeMul = 1.0;
+  bool depthDone = false;
+  if (type == 6 || type == 7 || type == 9 || type == 11 || type == 12) {
+    // Reject occluded / out-of-band / non-reflective pixels BEFORE expensive procedural noise, Voronoi or mirror math.
+    if (v_flags.w > 0 || v_g5.x > 0.5) {
+      float zb = floor(texelFetch(u_aux, px, 0).r * 255.0 + 0.5);
+      if (v_flags.w > 0 && zb > 0.5 && zb < float(v_flags.w) - 0.5) discard;
+      if (v_g5.x > 0.5) {
+        float zn = floor(v_g5.x / 256.0), zf = v_g5.x - zn * 256.0;
+        if (zb < 0.5 || zb < zn - 0.5 || zb > zf + 0.5) discard;
+      }
+    }
+    if ((v_flags.z & 2) != 0) {
+      int mid = int(texelFetch(u_mat, px, 0).r * 255.0 + 0.5);
+      float rf = mid > 0 ? texelFetch(u_matTab, ivec2(mid, 0), 0).a : 0.0;
+      if (rf <= 0.0) discard;
+      a *= rf;
+    }
+    depthDone = true;
+  }
   if (type == 10) {
     // SHIMMER: whole-px sideways shift of the frame, rows anchored to the layer
     if (p.x < v_g0.x || p.y < v_g0.y || p.x >= v_g0.z || p.y >= v_g0.w) discard;
@@ -398,23 +438,24 @@ void main() {
     if (keep < 0.999 && keep <= vnoiseW(lp / (cell * 0.6) + 31.7, 0.0)) discard;   // whole stretches drop out
     a *= knot ? 1.0 : 0.55;
   }
-  ivec2 px = ivec2(p);
-  if (v_flags.w > 0 || v_g5.x > 0.5) {
-    float zb = floor(texelFetch(u_aux, px, 0).r * 255.0 + 0.5);
-    // hidden behind anything nearer in the G-buffer
-    if (v_flags.w > 0 && zb > 0.5 && zb < float(v_flags.w) - 0.5) discard;
-    // receiver band: only on px of that depth band (empty px never match)
-    if (v_g5.x > 0.5) {
-      float zn = floor(v_g5.x / 256.0), zf = v_g5.x - zn * 256.0;
-      if (zb < 0.5 || zb < zn - 0.5 || zb > zf + 0.5) discard;
+  if (!depthDone) {
+    if (v_flags.w > 0 || v_g5.x > 0.5) {
+      float zb = floor(texelFetch(u_aux, px, 0).r * 255.0 + 0.5);
+      // hidden behind anything nearer in the G-buffer
+      if (v_flags.w > 0 && zb > 0.5 && zb < float(v_flags.w) - 0.5) discard;
+      // receiver band: only on px of that depth band (empty px never match)
+      if (v_g5.x > 0.5) {
+        float zn = floor(v_g5.x / 256.0), zf = v_g5.x - zn * 256.0;
+        if (zb < 0.5 || zb < zn - 0.5 || zb > zf + 0.5) discard;
+      }
     }
-  }
-  if ((v_flags.z & 2) != 0) {
-    // on material: only where the px's material reflects, by its reflect share
-    int mid = int(texelFetch(u_mat, px, 0).r * 255.0 + 0.5);
-    float rf = mid > 0 ? texelFetch(u_matTab, ivec2(mid, 0), 0).a : 0.0;
-    if (rf <= 0.0) discard;
-    a *= rf;
+    if ((v_flags.z & 2) != 0) {
+      // on material: only where the px's material reflects, by its reflect share
+      int mid = int(texelFetch(u_mat, px, 0).r * 255.0 + 0.5);
+      float rf = mid > 0 ? texelFetch(u_matTab, ivec2(mid, 0), 0).a : 0.0;
+      if (rf <= 0.0) discard;
+      a *= rf;
+    }
   }
   vec3 c = srgbToLinear(v_color.rgb) * v_g1.y * shadeMul * mirrorC;
   if ((v_flags.z & 1) != 0) {

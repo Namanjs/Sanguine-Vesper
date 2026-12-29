@@ -659,8 +659,7 @@ export class FxBatch {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindVertexArray(this._vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this._vbo);
-    gl.bufferData(gl.ARRAY_BUFFER, this._cap * STRIDE, gl.STREAM_DRAW);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, this._u, 0, n * WORDS);
+    gl.bufferData(gl.ARRAY_BUFFER, this._u, gl.STREAM_DRAW, 0, n * WORDS);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
     gl.bindVertexArray(null);
     gl.colorMask(true, true, true, true);

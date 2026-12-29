@@ -382,6 +382,7 @@ uniform float u_castTop;      // px marched from the lit top of a slab (<= u_cas
 uniform vec2  u_form;         // x = px a form caster (occ OCC_CAST) throws its shadow, y = 1: every solid is one (cast.self false)
 uniform float u_formRun;      // px of shadow a form caster throws per px of its own body along the light (0 = no such limit)
 uniform float u_actor;        // px a mover (a frame px that is not the play layer's own) throws its shadow (1e4 = no cap)
+uniform float u_hasDynOcc;    // 1 when u_occ holds dynamic play-plane solids (0 = skip u_occ fetches when caster map is on)
 uniform vec4  u_cloud;        // x = 1: the cookie is CLOUD SHADOW, y = aspect on the play plane, z = on the planes behind, w = half-tone band (noise units)
 out vec4 o_color;
 
@@ -466,13 +467,18 @@ float shadowTerm(ivec2 ip, float z, ivec2 size, bool solid) {
       // the scene's own casters, at the tap's world position (the same at every camera) …
       float zm = texelFetch(u_map, clamp(q + u_mapRect.xy, ivec2(0), u_mapRect.zw), 0).r;
       sh = max(sh, occl(zm, z, t, solid));
+      if (sh >= 0.75) return 1.0;
       // … and whatever the frame drew there (actors, moving props); nothing outside the buffer. A px that is not the
-      // play layer's own is a MOVER: it shades no farther than u_actor px
-      if (q.x >= 0 && q.y >= 0 && q.x < size.x && q.y < size.y) {
+      // play layer's own is a MOVER: it shades no farther than u_actor px (past u_actor, zf == zm is already tested above)
+      if (t <= u_actor && q.x >= 0 && q.y >= 0 && q.x < size.x && q.y < size.y) {
         float zf = texelFetch(u_gAux, q, 0).r;
-        if (t <= u_actor || abs(zf - zm) < 0.002) sh = max(sh, occl(zf, z, t, solid));
+        sh = max(sh, occl(zf, z, t, solid));
+        if (sh >= 0.75) return 1.0;
       }
-    } else sh = max(sh, occl(texelFetch(u_gAux, clamp(q, ivec2(0), size - 1), 0).r, z, t, solid));   // z byte / 255 = z; 0 = empty
+    } else {
+      sh = max(sh, occl(texelFetch(u_gAux, clamp(q, ivec2(0), size - 1), 0).r, z, t, solid));   // z byte / 255 = z; 0 = empty
+      if (sh >= 0.75) return 1.0;
+    }
   }
   return sh < 0.25 ? 0.0 : sh < 0.75 ? 0.5 : 1.0;
 }
@@ -482,7 +488,7 @@ float shadowTerm(ivec2 ip, float z, ivec2 size, bool solid) {
 vec2 occAt(ivec2 q, ivec2 hi) {
   if (u_mapRect.z < 0) return texelFetch(u_occ, clamp(q, ivec2(0), hi), 0).rg;
   vec2 o = texelFetch(u_mapOcc, clamp(q + u_mapRect.xy, ivec2(0), u_mapRect.zw), 0).rg;
-  if (q.x >= 0 && q.y >= 0 && q.x <= hi.x && q.y <= hi.y) o = max(o, texelFetch(u_occ, q, 0).rg);
+  if (u_hasDynOcc > 0.5 && q.x >= 0 && q.y >= 0 && q.x <= hi.x && q.y <= hi.y) o = max(o, texelFetch(u_occ, q, 0).rg);
   return o;
 }
 // The same for a CASTER d px from its receiver: with a caster map the frame's own solids (u_occ: the movers) count
@@ -490,7 +496,7 @@ vec2 occAt(ivec2 q, ivec2 hi) {
 float casterAt(ivec2 q, ivec2 hi, float d) {
   if (u_mapRect.z < 0) return texelFetch(u_occ, clamp(q, ivec2(0), hi), 0).r;
   float o = texelFetch(u_mapOcc, clamp(q + u_mapRect.xy, ivec2(0), u_mapRect.zw), 0).r;
-  if (d <= u_actor && q.x >= 0 && q.y >= 0 && q.x <= hi.x && q.y <= hi.y) o = max(o, texelFetch(u_occ, q, 0).r);
+  if (u_hasDynOcc > 0.5 && d <= u_actor && q.x >= 0 && q.y >= 0 && q.x <= hi.x && q.y <= hi.y) o = max(o, texelFetch(u_occ, q, 0).r);
   return o;
 }
 
@@ -615,7 +621,7 @@ void main() {
   bool castOn = u_cast.x > 0.5 && z >= u_range.y && z <= ${f(D.Z.WALL + 0.04)};      // wall relief included
   // a slab's own face: a solid the frame drew, or the scene's solid when this pixel IS the scene's pixel (an actor
   // standing in front of a solid is a free receiver)
-  bool solid = castOn && texelFetch(u_occ, ip, 0).g > 0.5;
+  bool solid = castOn && (u_mapRect.z < 0 || u_hasDynOcc > 0.5) && texelFetch(u_occ, ip, 0).g > 0.5;
   if (castOn && !solid && u_mapRect.z >= 0) {
     ivec2 rq = clamp(ip + u_mapRect.xy, ivec2(0), u_mapRect.zw);
     float rz = texelFetch(u_map, rq, 0).r;
@@ -624,7 +630,7 @@ void main() {
   }
   float sh = strength > 0.001 ? shadowTerm(ip, z, size, solid) * strength : 0.0;
   float lit = 1.0 - sh;
-  if (castOn) lit = min(lit, castTerm(ip, size, solid, occAt(ip, size - 1).y));
+  if (castOn && lit > min(u_cast.y, u_castFar.x) + 1.0e-4) lit = min(lit, castTerm(ip, size, solid, occAt(ip, size - 1).y));
 
   // cookie in the pixel's own layer space, displaced along the light by depth; off on the far layers
   float ckAmt = mix(1.0, u_cast.w, far);
@@ -821,9 +827,14 @@ export function createSunPass(gl, caps, size) {
       mapRect[0] = U.u_camera[0] - 1 - mapX; mapRect[1] = U.u_camera[1] - 1 - mapY;
       mapRect[2] = mapOn ? mapW - 1 : -1; mapRect[3] = mapOn ? mapH - 1 : -1;
       const rOcc = mapOn && mapOcc ? mapOcc.tex[0] : noMap;
-      if (U.u_cast[0] > 0.5) {
+      const dynOcc = !mapOn || ctx.hasDynOcc !== false;
+      U.u_hasDynOcc = dynOcc ? 1 : 0;
+      if (U.u_cast[0] > 0.5 && dynOcc) {
         UD.u_gAlbedo.tex = ctx.gAlbedo; UD.u_gAux.tex = ctx.gAux; UD.u_mapOcc.tex = rOcc;
         occ.bind(); dilate.use(); dilate.set(UD); drawFullscreen(gl);
+        U.u_occ.tex = occ.tex[0];
+      } else {
+        U.u_occ.tex = noMap;
       }
       U.u_gAux.tex = ctx.gAux;
       U.u_map.tex = mapOn ? mapTex : noMap; U.u_mapOcc.tex = rOcc;

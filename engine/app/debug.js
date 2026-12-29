@@ -47,11 +47,6 @@
 //
 // Everything returns plain data or a Promise of plain data (Runtime.evaluate with awaitPromise works).
 
-import { renderAudioTrace, renderScore, encodeWav, audioLevels } from '../audio/offline.js';
-import { actorBoxes, actorFigure } from '../anim/sheet.js';
-import { checkActorsLit } from '../anim/readable.js';
-
-const WAV_CHUNK = 1 << 20;
 const round1 = (/** @type {number} */ v) => Math.round(v * 10) / 10;
 
 /**
@@ -135,20 +130,7 @@ export function installPageContract(app, o = {}) {
         ...(b.role ? { role: String(b.role) } : null),                                            // role: 'hero' = the face test too
         ...(b.state ? { state: String(b.state) } : null) }));                                     // state: what the actor is doing (checks per state)
     },
-    figures() {
-      const r = app.renderer;
-      if (!r || typeof r.capture !== 'function') return null;
-      let t = -Infinity;
-      /** @type {string[]} */ const names = [];
-      for (const b of actorBoxes()) if (actorFigure(b.name) && b.t > t) t = b.t;
-      for (const b of actorBoxes()) if (actorFigure(b.name) && b.t === t) names.push(b.name);   // this frame's figures only
-      if (!names.length) return null;
-      app.loop.step(0);
-      const cam = app.camera || { x: 0, y: 0 }, s = app.scene;
-      /** @type {Record<string, string>} */ const roles = {};                                     // boxes() rows that carry a role
-      if (s && typeof s.boxes === 'function') for (const b of s.boxes(app) || []) if (b && b.role) roles[String(b.name)] = String(b.role);
-      return plainData(checkActorsLit(r.capture('final'), { camX: cam.x, camY: cam.y, names, roles }));
-    },
+    figures() { return null; },
     bake() {
       if (!app.bake) return app.enterMs ? { scene: app.sceneName, enterMs: round1(app.enterMs), stages: [], totalMs: 0, msPerScreen: 0, warnings: [] } : null;
       return { ...app.bake, totalMs: round1(app.bake.totalMs), msPerScreen: round1(app.bake.msPerScreen), enterMs: round1(app.enterMs || 0), stages: app.bake.stages.map((/** @type {any} */ x) => ({ name: x.name, ms: round1(x.ms) })) };
@@ -215,32 +197,8 @@ export function installPageContract(app, o = {}) {
         const sc = topScore();
         return sc ? { loop: sc.loop, beds: (sc.beds || []).map((/** @type {any} */ b) => b.id), hits: sc.hits ?? 0 } : null;
       },
-      async render(o) {
-        const a = app.audio;
-        if (!a || typeof a.traceEvents !== 'function') return null;
-        /** @type {Record<string, number>} */
-        const volumes = {};
-        for (const b of ['master', 'music', 'ambience', 'sfx', 'ui']) volumes[b] = a.getVolume(b);
-        if (o.score) {
-          const sc = topScore();
-          if (!sc) return { error: 'the scene has no score (give it score: createScore({ … }), sound.md §9)' };
-          const r = await renderScore(sc, { from: o.from ?? 0, seconds: o.seconds, manifest: a.manifest, manifestUrl: a.manifestUrl, volumes, seed: a.seed });
-          wav = encodeWav(r.buffer);
-          return { bytes: wav.length, chunks: Math.ceil(wav.length / WAV_CHUNK), sampleRate: r.buffer.sampleRate, channels: r.buffer.numberOfChannels,
-            events: r.events, seamless: r.seamless, xfade: r.xfade, loop: sc.loop, ...audioLevels(r.buffer) };
-        }
-        const events = a.traceEvents();
-        const buf = await renderAudioTrace(events, { from: o.from ?? 0, seconds: o.seconds, manifest: a.manifest, manifestUrl: a.manifestUrl, volumes, seed: a.seed });
-        wav = encodeWav(buf);
-        return { bytes: wav.length, chunks: Math.ceil(wav.length / WAV_CHUNK), sampleRate: buf.sampleRate, channels: buf.numberOfChannels, events: events.length, ...audioLevels(buf) };
-      },
-      chunk(i) {
-        if (!wav) return '';
-        const part = wav.subarray(i * WAV_CHUNK, Math.min(wav.length, (i + 1) * WAV_CHUNK));
-        let bin = '';
-        for (let k = 0; k < part.length; k += 32768) bin += String.fromCharCode.apply(null, /** @type {any} */ (part.subarray(k, k + 32768)));
-        return btoa(bin);
-      },
+      async render() { return null; },
+      chunk() { return ''; },
     },
     get renderer() { return app.renderer; },
     get app() { return app; },

@@ -45,20 +45,21 @@ export function clusterGrade(gl,size,grade){
  const prog=createProgram(gl,FULLSCREEN_VS,FRAGMENT,'vesper-clusters')
  const {width:w,height:h}=size
  const temp=createTarget(gl,{width:w,height:h,attachments:[{filter:gl.NEAREST}]})
+ gl.useProgram(prog.program)
+ gl.uniform1i(prog.loc.painting,0)
+ gl.uniform1i(prog.loc.depthMap,1)
  const render=grade.render.bind(grade),dispose=grade.dispose.bind(grade)
- grade.render=(...args)=>{
-  const out=render(...args)
-  const dst=grade.target
-  temp.bind()
-  gl.disable(gl.BLEND)
-  prog.use()
-  prog.set({painting:{tex:dst.tex[0],unit:0},depthMap:{tex:args[2],unit:1}})
-  drawFullscreen(gl)
-  gl.bindFramebuffer(gl.READ_FRAMEBUFFER,temp.fbo)
-  gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,dst.fbo)
-  gl.blitFramebuffer(0,0,w,h,0,0,w,h,gl.COLOR_BUFFER_BIT,gl.NEAREST)
+ grade.render=(hdr,bloom,gAux,E,cls,snap,out=grade.target,gAlbedo=null)=>{
+  render(hdr,bloom,gAux,E,cls,snap,temp,gAlbedo)
+  const dst=out||grade.target
   dst.bind()
-  return out
+  gl.disable(gl.BLEND)
+  gl.useProgram(prog.program)
+  gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,temp.tex[0])
+  gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,gAux)
+  drawFullscreen(gl)
+  gl.activeTexture(gl.TEXTURE0)
+  return dst.tex[0]
  }
  grade.dispose=()=>{dispose();temp.dispose();gl.deleteProgram(prog.program)}
  return grade

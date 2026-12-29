@@ -45,6 +45,15 @@ function fmtTime(ticks){
 export class Interface {
  constructor(command,opts){
   this.command=command;this.opts=opts;this.menu=$('menu');this.index=0;this.listening=null
+  this.el={
+   hp:$('hp'),rally:$('rally'),sp:$('sp'),conditions:$('conditions'),tools:$('tools'),
+   echoes:$('echoes'),boss:$('boss'),bossName:$('bossName'),bossHp:$('bossHp'),
+   bossPoise:$('bossPoise'),bossBleedWrap:$('bossBleedWrap'),bossBleed:$('bossBleed'),
+   dialogue:$('dialogue'),prompt:$('prompt'),hint:$('hint'),banner:$('banner'),
+   stage:$('stage'),hud:$('hud')
+  }
+  this._echoes=-1;this._spent=false;this._aboveBoss=false;this._exec=false;this._bannerCls='';this._bossHidden=true
+  this._dlgOp='';this._banOp='';this._bleedHidden=true
   $('crest').innerHTML=seal.replace('class="sigil"','')
   this.menu.addEventListener('pointermove',e=>{
    if(this.listening)return
@@ -109,7 +118,7 @@ export class Interface {
      ['Fire Paper / Music Box',keyLabel(k.paper)+' (3)  ·  '+keyLabel(k.musicBox)+' (4)'],
      ['Interact / Ladders / NPC',keyLabel(k.use)+'  ·  W / S']
     ]
-    inside='<div class="guide">'+guide.map(([a,b])=>`<div>${a}<kbd>${b}</kbd></div>`).join('')+'</div><p><b>Gold star</b> · Shoot during the flash. With the two-handed blade, guard just before impact. <b>Red cross</b> · Evade. <b>Silver shield</b> · Armor held.<br><b>Crimson diamond</b> · Face the kneeling foe up close and use Light to execute. Hold Heavy to break posture. Attack during a quickstep to rush or from above to plunge.</p>'
+    inside='<div class="guide">'+guide.map(([a,b])=>`<div>${a}<kbd>${b}</kbd></div>`).join('')+'</div><p><b>Gold star</b> · Shoot during the flash. In a two-handed stance, guard just before impact. <b>Red cross</b> · Evade. <b>Silver shield</b> · Armor held.<br><b>Hollow diamond</b> · Close in and face the foe. When the center turns crimson, press Light to execute. Hold Heavy to break posture. Attack during a quickstep to rush or from above to plunge.</p>'
     inside+='<div class="arts"><div class="minor">Hold Down + Light · Weapon techniques</div>'+['cleaver','cleaverExt','silver','reliquary'].map(id=>ARTS[id]).map((a,i)=>`<div><b>${['Folded','Extended','Silver','Reliquary'][i]} · ${a.name} · ${a.cost} SP</b> ${a.desc}</div>`).join('')+'</div>'
     rows=[['controls','Customize Controls'],['back','Back']]
    }else if(mode==='settings'){
@@ -231,29 +240,35 @@ export class Interface {
   else if(input.pressed('cancel')||(input.pressed('pause')&&(mode==='pause'||mode==='dream')))this.command('back')
  }
  hud(g){
-  const h=g.h,s=stats(g.p),b=g.boss||g.enemies.find(e=>e.miniboss&&e.awake&&e.hp>0&&Math.abs(e.x-h.x)<210),t=g.message,q=g.interactable(),k=this.opts.keys||{},dlg=g.dialogue
-  const meter=(name,value)=>{
-   const el=$(name),v=Math.max(0,Math.min(1,value))
-   if(el._fill!==v){el._fill=v;el.style.transform='scaleX('+v+')'}
+  const el=this.el,h=g.h,s=stats(g.p),b=g.boss||g.enemies.find(e=>e.miniboss&&e.awake&&e.hp>0&&Math.abs(e.x-h.x)<210),t=g.message,q=g.interactable(),k=this.opts.keys||{},dlg=g.dialogue
+  const meter=(node,value)=>{
+   const v=Math.max(0,Math.min(1,value))
+   if(node._fill!==v){node._fill=v;node.style.transform='scaleX('+v+')'}
   }
-  meter('hp',h.hp/s.health);meter('rally',(h.hp+h.rally)/s.health);meter('sp',Math.max(0,h.sp)/s.stamina)
+  meter(el.hp,h.hp/s.health);meter(el.rally,(h.hp+h.rally)/s.health);meter(el.sp,Math.max(0,h.sp)/s.stamina)
   const st=weaponStance(h.wpn||0,h.ext)
   const art=ARTS[st.id]||{name:st.name,cost:'—'}
   const fireActive=h.fireBuff>0
-  const statuses=[]
-  if(g.room===0&&g.waterDepth>=30)statuses.push('High tide · Seek high ground')
-  if(g.room===4&&!g.p.districts.puzzles.observatoryAligned)statuses.push('Zenith · '+g.p.districts.puzzles.dials.filter(a=>a===2).length+'/3')
-  if(b?.desperationReady||b?.attack?.desperation)statuses.push('Last rite')
-  if(g.introTicks>0&&b&&!b.miniboss)statuses.push(['The broken span','The graves','High altar'][b.type==='cleric'?0:b.type==='valen'?1:2])
-  if((h.crouch&&q?.id!=='trial')||h.attack?.technique)statuses.push((h.crouch?'↓ + '+keyLabel(k.light)+' · ':'')+art.name+' · '+art.cost+' SP')
-  if(h.counterTime)statuses.push('Riposte')
-  if(h.rallyTime&&h.rally>0)statuses.push('Rally '+Math.ceil(h.rallyTime/60)+'s')
-  if(fireActive)statuses.push('Flame '+Math.ceil(h.fireBuff/60)+'s')
-  write($('conditions'),statuses.map(label=>`<span>${label}</span>`).join(''))
-  $('sp').classList.toggle('spent',h.sp<st.stepCost)
-  const edge=([0,2,4].includes(h.wpn)&&g.p.loot.includes('trial-vestry'))||([1,2,3].includes(h.wpn)&&g.p.loot.includes('trial-ossuary'))
-  const rank=g.p.forge?.[h.wpn]||0
-  const data=[rank,edge,g.vials,g.bullets,g.bloodBullets,g.bombs,g.papers,fireActive,g.p.musicBox,h.ext,h.wpn||0,k.heal,k.gun,k.bomb,k.paper,k.musicBox,k.morph,k.swap].join()
+  let condHtml=''
+  if(g.room===0&&g.waterDepth>=30)condHtml+='<span>High tide · Seek high ground</span>'
+  if(g.room===4&&!g.p.districts.puzzles.observatoryAligned){
+   const d=g.p.districts.puzzles.dials
+   condHtml+='<span>Zenith · '+((d[0]===2)+(d[1]===2)+(d[2]===2))+'/3</span>'
+  }
+  if(b?.desperationReady||b?.attack?.desperation)condHtml+='<span>Last rite</span>'
+  if(g.introTicks>0&&b&&!b.miniboss)condHtml+='<span>'+(['The broken span','The graves','High altar'][b.type==='cleric'?0:b.type==='valen'?1:2])+'</span>'
+  if((h.crouch&&q?.id!=='trial')||h.attack?.technique)condHtml+='<span>'+(h.crouch?'↓ + '+keyLabel(k.light)+' · ':'')+art.name+' · '+art.cost+' SP</span>'
+  if(st.twoHand&&h.sp<10&&h.act==='idle')condHtml+='<span>Guard · need 10 SP</span>'
+  if(h.counterTime)condHtml+='<span>Riposte</span>'
+  if(h.rallyTime&&h.rally>0)condHtml+='<span>Rally '+Math.ceil(h.rallyTime/60)+'s</span>'
+  if(fireActive)condHtml+='<span>Flame '+Math.ceil(h.fireBuff/60)+'s</span>'
+  write(el.conditions,condHtml)
+  const spent=h.sp<st.stepCost
+  if(spent!==this._spent){this._spent=spent;el.sp.classList.toggle('spent',spent)}
+  const wpn=h.wpn||0
+  const edge=((wpn===0||wpn===2||wpn===4)&&g.p.loot.includes('trial-vestry'))||((wpn===1||wpn===2||wpn===3)&&g.p.loot.includes('trial-ossuary'))
+  const rank=g.p.forge?.[wpn]||0
+  const data=`${rank}|${edge?1:0}|${g.vials}|${g.bullets}|${g.bloodBullets}|${g.bombs}|${g.papers}|${fireActive?1:0}|${g.p.musicBox?1:0}|${h.ext?1:0}|${wpn}|${k.heal}|${k.gun}|${k.bomb}|${k.paper}|${k.musicBox}|${k.morph}|${k.swap}`
   if(data!==this.tools){
    const bb=g.bloodBullets>0?`<em>+${g.bloodBullets}</em>`:''
    const offhand=st.twoHand
@@ -261,7 +276,7 @@ export class Interface {
     : `<i class="key">${keyLabel(k.gun)}</i>${round}<b>${g.bullets}</b>${bb}`
    const paperHtml=`<i class="key">${keyLabel(k.paper)}</i>${paperIcon}<b class="${fireActive?'lit':''}">${g.papers}</b>`
    const boxHtml=g.p.musicBox?`<i class="key">${keyLabel(k.musicBox)}</i>${boxIcon}`:''
-   write($('tools'),
+   write(el.tools,
     `<i class="key">${keyLabel(k.heal)}</i>${vial}<b>${g.vials}</b>`+
     offhand+
     `<i class="key">${keyLabel(k.bomb)}</i>${flask}<b>${g.bombs}</b>`+
@@ -270,33 +285,51 @@ export class Interface {
    )
    this.tools=data
   }
-  write($('echoes'),echo+g.p.echoes.toLocaleString('en-US'))
-  $('boss').hidden=!b
+  if(g.p.echoes!==this._echoes){
+   this._echoes=g.p.echoes
+   write(el.echoes,echo+g.p.echoes.toLocaleString('en-US'))
+  }
+  const bossHidden=!b
+  if(bossHidden!==this._bossHidden){this._bossHidden=bossHidden;el.boss.hidden=bossHidden}
   if(b){
    const bIdx=b.type==='malakor'?2:b.type==='valen'?1:0
-   write($('bossName'),b.miniboss?b.name:bosses[bIdx]+'<small>'+(b.phase===2?'II':'I')+'</small>')
-   meter('bossHp',b.hp/b.max)
-   meter('bossPoise',(b.poise||0)/(b.poiseMax||140))
-   const bw=$('bossBleedWrap')
-   if(bw){bw.hidden=!(b.bleed>0);if(b.bleed>0)meter('bossBleed',b.bleed/(b.bleedMax||220))}
+   write(el.bossName,b.miniboss?b.name:bosses[bIdx]+'<small>'+(b.phase===2?'II':'I')+'</small>')
+   meter(el.bossHp,b.hp/b.max)
+   meter(el.bossPoise,(b.poise||0)/(b.poiseMax||140))
+   const bw=el.bossBleedWrap
+   if(bw){
+    const bh=!(b.bleed>0)
+    if(bh!==this._bleedHidden){this._bleedHidden=bh;bw.hidden=bh}
+    if(!bh)meter(el.bossBleed,b.bleed/(b.bleedMax||220))
+   }
   }
-  // Boss & NPC Gothic Small Talk subtitles
-  const execute=g.isGrounded()&&(h.act==='idle'||(h.act==='guard'&&h.counterTime>0))&&g.visceralTarget()
-  const dlgEl=$('dialogue')
+  const execute=g.executionReady()
+  const opening=!execute&&!dlg&&!q&&h.act==='idle'&&g.isGrounded()&&g.enemies.find(e=>
+   e.hp>0&&e.act==='kneel'&&Math.abs(e.x-h.x)<130&&Math.abs(e.y-e.offset-h.y+h.offset)<24)
+  const approach=opening&&((opening.x<h.x?'‹ ':'')+((opening.x-h.x)*h.d < -4?'Turn around':'Close in')+(opening.x>=h.x?' ›':''))
+  const dlgEl=el.dialogue
   const face=dlg?.speaker==='Window of Central Alley'?'girl':dlg?.speaker?.includes('Valen')?'valen':dlg?.speaker?.includes('Cleric')?'cleric':dlg?.speaker?.includes('Malakor')?'malakor':''
   write(dlgEl,dlg&&!execute?`${portrait(face)}<strong>${dlg.speaker}</strong><span>${dlg.text}</span>`:'')
-  if(dlg)dlgEl.style.opacity=Math.min(1,(dlg.duration-dlg.left+1)/12,dlg.left/24)
-  const promptEl=$('prompt')
+  if(dlg){
+   const op=String(Math.min(1,(dlg.duration-dlg.left+1)/12,dlg.left/24))
+   if(op!==this._dlgOp){this._dlgOp=op;dlgEl.style.opacity=op}
+  }
+  const promptEl=el.prompt
   const showPrompt=(!b||b.miniboss||q?.id==='stain')&&h.act!=='dead'&&q&&q.id!=='climb'&&!dlg
-  promptEl.classList.toggle('above-boss',!!b)
-  promptEl.classList.toggle('execution',!!execute)
-  write(promptEl,execute?`<kbd>LMB</kbd> <kbd>${keyLabel(k.light)}</kbd> Visceral execution`:showPrompt?`<kbd>${keyLabel(k.use)}</kbd> &nbsp;${q.label}${q.trial?' &nbsp; · &nbsp; Hold ↓ for trial':''}`:'')
-  const showHint=!(g.room>=0)&&!h.crouch&&!b&&!execute&&!showPrompt&&!dlg&&!g.p.rush&&!g.p.cleric&&!g.p.lever&&g.zone===0&&h.x<260&&h.act!=='dead'
+  const aboveBoss=!!b,execOn=!!execute
+  if(aboveBoss!==this._aboveBoss){this._aboveBoss=aboveBoss;promptEl.classList.toggle('above-boss',aboveBoss)}
+  if(execOn!==this._exec){this._exec=execOn;promptEl.classList.toggle('execution',execOn)}
+  write(promptEl,execute?`<kbd>LMB</kbd> <kbd>${keyLabel(k.light)}</kbd> Visceral execution`:approach || (showPrompt?`<kbd>${keyLabel(k.use)}</kbd> &nbsp;${q.label}${q.trial?' &nbsp; · &nbsp; Hold ↓ for trial':''}`:''))
+  const showHint=!(g.room>=0)&&!h.crouch&&!b&&!execute&&!opening&&!showPrompt&&!dlg&&!g.p.rush&&!g.p.cleric&&!g.p.lever&&g.zone===0&&h.x<260&&h.act!=='dead'
   const defense=st.twoHand?'Deflect at impact':'Shoot on gold star'
-  write($('hint'),showHint?`<kbd>LMB</kbd> Strike · <kbd>${keyLabel(k.heavy)}</kbd> Hold to charge · <kbd>RMB</kbd> ${defense} · <kbd>${keyLabel(k.step)}</kbd> Dodge · <kbd>${keyLabel(k.jump)}</kbd> Jump · <kbd>S</kbd> Duck`:'')
+  write(el.hint,showHint?`<kbd>LMB</kbd> Strike · <kbd>${keyLabel(k.heavy)}</kbd> Hold to charge · <kbd>RMB</kbd> ${defense} · <kbd>${keyLabel(k.step)}</kbd> Dodge · <kbd>${keyLabel(k.jump)}</kbd> Jump · <kbd>S</kbd> Duck`:'')
   const big=t&&['You Died','Prey Slaughtered','Nightmare Slain','Lantern Lit','Shortcut Opened'].includes(t.title)
-  $('banner').className=big?'great'+(t.title==='You Died'?' death':''):''
-  write($('banner'),t?t.title+(t.small?'<small>'+t.small+'</small>':''):'')
-  if(t)$('banner').style.opacity=Math.min(1,(t.duration-t.left+1)/12,t.left/23)
+  const bCls=big?'great'+(t.title==='You Died'?' death':''):''
+  if(bCls!==this._bannerCls){this._bannerCls=bCls;el.banner.className=bCls}
+  write(el.banner,t?t.title+(t.small?'<small>'+t.small+'</small>':''):'')
+  if(t){
+   const op=String(Math.min(1,(t.duration-t.left+1)/12,t.left/23))
+   if(op!==this._banOp){this._banOp=op;el.banner.style.opacity=op}
+  }
  }
 }

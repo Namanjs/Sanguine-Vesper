@@ -1,6 +1,6 @@
 // Adaptive procedural Gothic score and distinct synthesized SFX.
 // SFX and Music buses route independently to master output.
-import {makeRng} from '../../engine/pixelcore.js'
+import {makeRng} from '../../engine/core/rng.js'
 export class Cathedral {
  constructor(settings){
   this.settings=settings;this.next=0;this.beat=0;this.phase=-1;this.bossId=null;this.inside=null;this.paused=false
@@ -147,7 +147,7 @@ export class Cathedral {
   regen.gain.setTargetAtTime(tail,this.now,.08)
   damp.frequency.setTargetAtTime(filter,this.now,.08)
  }
- play(name,position=0){
+ play(name,position=0,weight=5){
   this.pan=Math.max(-.86,Math.min(.86,position))
   if(!this.ctx||!this.settings.sound)return
   const voice=(...args)=>this.tone(...args)
@@ -238,7 +238,14 @@ export class Cathedral {
    case 'chargeReady':
     metal(1046.5,.16,.55,0);voice(1568,2093,.09,.28,'sine',.02);break
    case 'spark':metal(1480,.12,.22);noise(3400,900,.22,.14);break
-   case 'wound':noise(1640,180,.56,.34);voice(132,44,.42,.32,'sawtooth',0,false,.008,520);break
+   case 'wound': {
+    // Cloth rip, leather thump, then a low body resonance on crushing blows.
+    const short=weight<=3
+    noise(short?2700:1640,short?570:180,short?.34:.48,short?.13:.26)
+    voice(short?188:132,short?86:44,short?.23:.35,short?.12:.29,'sawtooth',0,false,.006,short?860:520)
+    if(weight>=6)voice(92,37,.34,weight>=8?.48:.32,'sine',.018)
+    break
+   }
    case 'blood':noise(2150,240,.42,.24);voice(112,48,.26,.22);break
    case 'crunch':
     boom(.78);noise(2600,190,.6,.35);for(let i=0;i<5;i++)noise(540+i*480,120,.42,.13,.02*i);break

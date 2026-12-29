@@ -145,13 +145,13 @@ function segHitT(ax,ay,bx,by,x0,y0,x1,y1){
 function segHitsBox(ax,ay,bx,by,x0,y0,x1,y1){
  return segHitT(ax,ay,bx,by,x0,y0,x1,y1)!==null
 }
-function weaponReach(wpn,ext,poseLen){
+export function weaponReach(wpn,ext,poseLen){
  if(wpn===2)return ext?74:38
  if(wpn===3)return ext?58:39
  if(wpn===4)return ext?29:33
  return poseLen
 }
-function bladeOf(h,p){
+export function bladeOf(h,p){
  const fy=h.y-h.offset
  return {
   baseX:h.x+h.d*max(4,p.arm),baseY:fy-(p.gripV+p.shV-2)*.5,
@@ -201,7 +201,7 @@ function sweepVolsHitBox(prevList,curList,box){
  return false
 }
 const BIPED_TIP={torch:20,saw:28,fork:41,rifle:29,troll:34}
-function enemyStrikePhases(e,a){
+export function enemyStrikePhases(e,a){
  const w=a.wind,k=a.kind
  if(k==='shot'||k==='volley'||k==='pillars'||k==='chant')return []
  if(k==='combo'){
@@ -246,7 +246,7 @@ function enemyStrikePhases(e,a){
  const activeLen=k==='charge'||k==='sweep'||k==='flail'||k==='lance'?4:3
  return [{id:0,prime:lowSlam?null:w-1,start:w,end:w+activeLen,dmg:a.dmg,ifr:32,lowSlam}]
 }
-function enemyVolumes(e,p,a,phase){
+export function enemyVolumes(e,p,a,phase){
  const fy=e.y-e.offset,d=e.d,k=a.kind
  if(e.type==='dog'){
   const y=18-p.dip,sh=8+p.stretch*3,skX=sh+8+5*p.bite,skY=y+4+p.neck
@@ -618,7 +618,7 @@ export class Hunt {
   }
   if(!p.rush&&!this.boss&&near(278,232,0))return {id:'npc',label:'Speak at Red Lantern'}
   if(!p.rush&&(near(94)||p.cleric&&near(2688)||p.valen&&near(3530)))return {id:'rest',label:'Rest at lantern'}
-  if(near(210)||near(1880))return {id:'gate',label:p.lever?'Enter crypt passage':near(210)?'Inspect gate':'Pull gate lever'}
+  if(near(210)||near(1880))return {id:'gate',label:p.lever?(near(210)?'Crypt passage · Aqueduct Gate':'Return · Central Alley'):near(210)?'Inspect gate':'Pull gate lever'}
   for(const x of [1082,1836])if(near(x)||near(x,384))return {id:'ladder',x,label:h.y===232?'Descend ladder':'Ascend ladder'}
   if(!p.rush&&!this.boss&&this.isGrounded()){
    const door=findCampaignDoor(h)
@@ -841,6 +841,7 @@ export class Hunt {
     p.loot.push(sc.id);this.save();this.banner('Shortcut Opened',sc.name,110);this.emit('gate')
    }
   }else if(q.id==='npc'){
+   h.vx=0
    const idx=min(NPC_LINES.length-1,p.npcStep||0)
    this.say('Window of Central Alley',NPC_LINES[idx],'voiceNpc',240)
    if(idx===1&&!p.musicBox){
@@ -850,14 +851,15 @@ export class Hunt {
    }
    p.npcStep=(p.npcStep||0)+1;this.save()
   }else if(q.id==='ladder'){
-   h.act='climb';h.x=q.x;h.offset=0;h.vy=0;h.crouch=false;h.climbing=0;h.vx=0
+   this.act(h,'climb',0);h.x=q.x;h.offset=0;h.vy=0;h.crouch=false;h.climbing=0;h.vx=0
    h.y=bound(h.y+(h.y===232?6:-6),232,384)
+   this.pending=null
   }else if(q.id==='rest'){
    p.lamp=h.x>3400?2:h.x>2000?1:0;p.ext=h.ext
    this.start();this.h.x=p.lamp===2?3530:p.lamp===1?2688:94
    this.h.bloodSoak=0;this.message=null;this.save();this.emit('dream')
   }else if(q.id==='gate'){
-   if(p.lever){h.x=h.x<300?1912:180;h.vx=0;this.emit('travel');this.banner(h.x<300?'Central Alley':'Aqueduct Gate','Crypt Passage',75)}
+   if(p.lever){h.x=h.x<300?1898:192;h.vx=0;this.emit('travel');this.banner(h.x<300?'Central Alley':'Aqueduct Gate','Crypt Passage',75)}
    else if(h.x<300)this.banner('Locked from the other side','',85)
    else{p.lever=true;this.save();this.banner('Shortcut Opened','Central Alley');this.emit('gate')}
   }else if(q.id==='districtEnter'){
@@ -987,6 +989,10 @@ export class Hunt {
   }
   return cx
  }
+ executionReady(){
+  const h=this.h
+  return this.isGrounded()&&(h.act==='idle'||(h.act==='guard'&&h.counterTime>0))?this.visceralTarget():null
+ }
  visceralTarget(){
   let t,dist=1e9,h=this.h
   for(let e of this.enemies){
@@ -1065,12 +1071,23 @@ export class Hunt {
    const py0=predFeet-bh,py1=predFeet,cy=(py0+py1)*.5
    const effDx=max(14,rawDx+evx*h.d*min(travel,5))
    const tTicks=effDx/spd
+   const lowSamePlane=abs(e.offset-h.offset)<16&&py0>sy
+   const slopeCap=lowSamePlane?14.5:maxSlope
    let aimVy=(cy-sy)/tTicks
-   if(abs(aimVy)>maxSlope){
-    const clampedY=bound(sy,py0+5,py1-5)
+   if(abs(aimVy)>slopeCap){
+    const pad=min(5,max(2,(py1-py0)*.18))
+    const clampedY=bound(sy,py0+pad,py1-pad)
     aimVy=(clampedY-sy)/tTicks
    }
-   if(abs(aimVy)>maxSlope)continue
+   if(abs(aimVy)>slopeCap){
+    if(lowSamePlane){
+     const capVy=bound(aimVy,-slopeCap,slopeCap)
+     const farX=h.d>0?max(box.x1,sx+spd*2):min(box.x0,sx-spd*2)
+     const tFar=max(1,abs(farX-sx)/spd)
+     if(segHitsBox(sx,sy,sx+h.d*spd*tFar,sy+capVy*tFar,box.x0,py0,box.x1,py1))aimVy=capVy
+     else continue
+    }else continue
+   }
    const scoreDist=max(0,rawDx)
    const preferParry=isParry&&!this.bulletLineBlocked(sx,sy,sx+h.d*scoreDist,sy+aimVy*(scoreDist/spd),h.y,e)
    if((preferParry&&!bestParry)||(preferParry===bestParry&&scoreDist<bestDist)){
@@ -1295,11 +1312,12 @@ export class Hunt {
    const chip=max(1,round(effDmg*.3))
    if(this.rushStats)this.rushStats.hits++
    h.rally+=min(h.hp,chip);h.rallyTime=240;h.hp=max(0,h.hp-chip)
-   h.sp=max(-22,h.sp-14);h.wait=38;h.ifr=max(h.ifr,14);h.vx=dir*1.1
+   const guardBroken=h.sp<14
+   h.sp=max(0,h.sp-14);h.wait=guardBroken?48:38;h.ifr=max(h.ifr,14);h.vx=dir*1.1
    this.freeze=max(this.freeze,4);this.emit('block',gx,gy,chip,h.d)
    this.emit('dmg',h.x,h.y-h.offset-38,chip,dir,{player:true,blocked:true})
    if(h.hp<=0){this.onPlayerDeath(attacker)}
-   else if(h.sp<=-20){this.act(h,'hurt',18)}
+   else if(guardBroken){this.act(h,'hurt',18);this.pending=null}
    return 'block'
   }
   if(this.rushStats)this.rushStats.hits++
@@ -1315,10 +1333,15 @@ export class Hunt {
   }
   h.rally+=min(h.hp,effDmg);h.rallyTime=240;h.hp=max(0,h.hp-effDmg)
   h.flash=3;h.ifr=customIfr;h.stepIfr=0;h.vx=dir*2.45;h.comboTime=0;h.hitCombo=0;h.crouch=false
-  this.impact(5,h.x,h.y-h.offset-24,dir);this.emit('wound')
+  // Armor and later hunt cycles shouldn't change the rhythm of a combo.
+  const force=damage/(1+this.p.cycle*.21)
+  const stop=customIfr<18?3:force>=30?8:force>=23?6:force>=16?5:3
+  // Keep the death banner and quick-retry window on their original cadence.
+  this.impact(h.hp<=0?5:stop,h.x,h.y-h.offset-24,dir)
+  this.emit('wound',h.x,h.y-h.offset-24,stop,dir)
   this.emit('dmg',h.x,h.y-h.offset-38,effDmg,dir,{player:true})
   if(h.hp<=0)this.onPlayerDeath(attacker)
-  else this.act(h,'hurt',customIfr<18?11:17)
+  else{this.act(h,'hurt',customIfr<18?11:17);this.pending=null}
   return true
  }
  onPlayerDeath(attacker){
@@ -1353,10 +1376,27 @@ export class Hunt {
  platformAt(x=this.h.x,y=this.h.y,off=this.h.offset){
   return this.activePlatforms().find(p=>p.y===y&&x>=p.x0&&x<=p.x1&&abs(off-p.offset)<1.5)||null
  }
+ hasGroundFloor(x=this.h.x,y=this.h.y){
+  if(this.room>=0)return y===ROOM_GROUND_Y
+  return y===232||y===384
+ }
  isGrounded(){
   const h=this.h
-  if(h.offset<=0)return true
+  if(h.act==='climb')return false
+  if(h.offset<=0)return this.hasGroundFloor()
   return !!this.platformAt()&&h.vy<=0
+ }
+ crossedDashTarget(startX,dir){
+  const h=this.h
+  let crossed=false,ahead=false
+  for(const e of this.enemies){
+   if(e.hp<=0||(e.boss&&!e.awake)||abs((e.y-e.offset)-(h.y-h.offset))>=28)continue
+   const relNow=(e.x-h.x)*dir
+   if(relNow>0&&relNow<=72)ahead=true
+   const relStart=(e.x-startX)*dir
+   if(relStart>0&&relNow<0&&abs(e.x-h.x)<=84)crossed=true
+  }
+  return crossed&&!ahead
  }
  spendStamina(cost){
   const h=this.h
@@ -1425,6 +1465,8 @@ export class Hunt {
   }
   if(name==='jump'){
    if(m==='climb'){
+    const off=max(1,384-h.y)
+    h.y=384;h.offset=off
     this.act(h,'idle',0);h.vy=5.2;h.vx=axis*2.4;h.ifr=max(h.ifr,6);this.emit('jump');return true
    }
    if(m!=='idle'&&!(lateCancel&&!airborne))return false
@@ -1443,7 +1485,7 @@ export class Hunt {
    const cost=max(4,(back?st.backCost:st.stepCost)+(arm.stepCostDelta||0))
    if(!this.spendStamina(cost))return false
    h.crouch=false;h.backstep=back
-   if(!back)h.d=axis
+   if(!back){h.d=axis;h.stepStartX=h.x}
    const ifrBase=st.stepIfr+(arm.stepIfrDelta||0)
    h.stepIfr=back?max(7,ifrBase-3):ifrBase
    this.act(h,'step',back?16:st.stepSpan);this.emit('dodge')
@@ -1454,9 +1496,18 @@ export class Hunt {
   if(name==='light'&&m==='step'&&!h.backstep&&h.age>=8){
    if(!this.spendStamina(wp.dashCost))return false
    const thrust=!!wp.thrustDash
+   const dashStartX=h.stepStartX??h.x,dashDir=h.d
+   const explicitReverse=axis!==0&&axis===-dashDir
+   let dashTurned=false
+   if(explicitReverse){
+    h.d=axis;h.vx=0;dashTurned=true
+   }else if(this.crossedDashTarget(dashStartX,dashDir)){
+    h.d=-dashDir;h.vx=0;dashTurned=true
+   }
    h.crouch=false;h.combo=1;h.comboTime=44;h.hitCombo=0
    this.act(h,'swing',22,{
-    heavy:false,dashAttack:true,morph:false,morphDir:null,blade:h.wpn===1,wpn:h.wpn,style:wp.styleD,
+    heavy:false,dashAttack:true,dashStartX,dashDir,explicitReverse,dashTurned,
+    morph:false,morphDir:null,blade:h.wpn===1,wpn:h.wpn,style:wp.styleD,
     thrust,pierce:thrust,crush:!!wp.crush,shieldBreak:!!wp.shieldBreak,multiHit:!!wp.multiHit,
     bleed:wp.dashBleed||0,playerArmor:false,air:false,reverse:false,wind:6,
     power:wp.dashPow,poise:wp.dashPoise,
@@ -1532,8 +1583,9 @@ export class Hunt {
    const thrust=(awp.thrustLight&&!airborne&&!morph&&(heavy||h.combo>=1))||(awp.pierceLast&&last&&!airborne&&!morph)
    const style=airborne?'air':morph?(morphDir==='close'?'retreat':'lunge'):heavy?awp.styleH:(last?awp.styleLast:(h.combo===1&&!thrust&&awp.styleL==='slash'?'rising':awp.styleL))
    let wind=airborne?(heavy?12:8):morph?(morphDir==='close'?(h.wpn===4?5:6):(h.wpn===4?7:9)):heavy?awp.heavyWind:(last?awp.lastWind:awp.lightWind)
-   const power=morph?awp.morphPow:heavy?awp.heavyPow:(last?awp.lastPow:awp.lightPow)
-   const poise=heavy?awp.heavyPoise:morph?awp.morphPoise:awp.lightPoise
+   const airSingleMulti=airborne&&!!awp.multiHit&&!morph
+   const power=(morph?awp.morphPow:heavy?awp.heavyPow:(last?awp.lastPow:awp.lightPow))*(airSingleMulti?2:1)
+   const poise=(heavy?awp.heavyPoise:morph?awp.morphPoise:awp.lightPoise)*(airSingleMulti?2:1)
    const rallyMult=awp.rally
    const bleed=airborne?0:heavy?awp.heavyBleed:morph?(morphDir==='close'?(h.wpn===0?38:awp.bleed):awp.bleed):awp.bleed
    const pierce=thrust
@@ -1659,6 +1711,10 @@ export class Hunt {
    this.emit('withdraw',h.x+h.d*15,h.y-h.offset-(high?40:h.target.type==='dog'?13:29),high?28:15,-h.d)
    h.vx=-h.d*(high?2.1:1.2)
   }else if(h.act==='swing'){
+   if(a.dashAttack&&!a.dashTurned&&!a.explicitReverse&&f<a.wind&&this.crossedDashTarget(a.dashStartX,a.dashDir)){
+    h.d=-a.dashDir;a.dashTurned=true
+    h.vx=f<a.wind-4?0:h.d*2.8
+   }
    if(f===a.wind-4){
     const thrustSpd=a.thrust?(a.heavy?5.6:3.9):null
     const morphSpd=a.morph?(a.morphDir==='close'?-4.5:6.4):null
@@ -1674,11 +1730,11 @@ export class Hunt {
    }
    if(f===a.wind&&a.shockwave&&h.ext&&(a.heavy||a.morphDir==='open')&&!a.air){
     this.emit('slam',h.x+h.d*62,h.y,6,h.d)
-    if(a.heavy&&!a.technique){
-     const waveDmg=h.wpn===3?46:40
-     this.waves.push({x:h.x+h.d*52,y:h.y,vx:h.d*5.2,life:22,maxLife:22,dmg:round(waveDmg*s.power),dir:h.d,playerWave:true,hitSet:new Set()})
-     this.emit('shockwave',h.x+h.d*52,h.y,1,h.d)
-    }
+   }
+   if(f===a.wind+2&&a.shockwave&&h.ext&&a.heavy&&!a.technique&&!a.air){
+    const waveDmg=h.wpn===3?46:40
+    this.waves.push({x:h.x+h.d*52,y:h.y,vx:h.d*5.2,life:22,maxLife:22,dmg:round(waveDmg*s.power),dir:h.d,playerWave:true,hitSet:a.hit})
+    this.emit('shockwave',h.x+h.d*52,h.y,1,h.d)
    }
   }else if(h.act==='plunge'){
    h.vy=-8.2
@@ -1702,6 +1758,7 @@ export class Hunt {
    this.darts.push({x:h.x+8*h.d,y:h.y-h.offset-32,vx,vy,floor:h.y,bomb:true,life:92})
   }
   // Vertical integration across multi-tier platforms
+  if(this.room<0&&h.y>232&&h.y<384){h.offset+=384-h.y;h.y=384}
   if(h.landing>0)h.landing--
   const prevOff=h.offset
   const platBefore=this.platformAt()
@@ -1713,6 +1770,10 @@ export class Hunt {
    }
   }
   h.x=this.clampPlayerX(h.x+h.vx)
+  if(platBefore&&h.vy===0&&!h.dropThrough&&(h.act==='gun'||h.act==='execute')){
+   const clamped=bound(h.x,platBefore.x0,platBefore.x1)
+   if(clamped!==h.x){h.x=clamped;h.vx=0}
+  }
   if(h.y===232&&h.offset<18&&h.act!=='step'&&h.act!=='execute'){
    for(const g of this.graves)if(g.hp>0&&abs(h.x-g.x)<12){
     h.x=g.x+(h.x<g.x?-12:12);h.vx=0
@@ -1823,8 +1884,8 @@ export class Hunt {
    this.damageProp(pr,dmg,d)
   }
  }
- spawnWave(x,y,dir,dmg,life=36){
-  this.waves.push({x,y,vx:dir*3.9,life,maxLife:life,dmg,dir,hit:false})
+ spawnWave(x,y,dir,dmg,life=36,attacker=null){
+  this.waves.push({x,y,vx:dir*3.9,life,maxLife:life,dmg,dir,hit:false,attacker})
   this.emit('shockwave',x,y,1,dir)
  }
  pickAttack(e,dist,dir){
@@ -1996,10 +2057,12 @@ export class Hunt {
   const aliveHero=h.act!=='dead'&&h.act!=='climb'
   const inPlane=abs(h.y-e.y)<26&&aliveHero
   const atSafeLantern=this.room<0&&!e.boss&&!this.p.rush&&h.y===232&&(abs(h.x-94)<44||(this.p.cleric&&abs(h.x-2688)<48)||(this.p.valen&&abs(h.x-3530)<48))
+  const atSafeNpcDialogue=this.room<0&&!e.boss&&!e.miniboss&&!this.p.rush&&h.y===232&&h.offset===0&&h.act==='idle'&&abs(h.vx)<.2&&abs(h.x-278)<28&&this.dialogue?.speaker==='Window of Central Alley'
   const bossInArena=cleric?(h.x>=2064&&h.x<=2615):malakor?(h.x>=3740&&h.x<=4425):(h.x>=2868&&h.x<=3420)
   const wakeDist=e.variant==='ambusher'?64:e.type==='rifle'?225:e.variant==='gargoyle'?172:146
   const canWake=e.boss?bossInArena:e.miniboss?(dist<115&&h.offset>=40&&abs(h.offset-e.offset)<18):(dist<wakeDist)
-  if(!e.awake&&inPlane&&!atSafeLantern&&canWake){
+  if(atSafeNpcDialogue&&e.awake&&e.act==='idle')e.awake=false
+  if(!e.awake&&inPlane&&!atSafeLantern&&!atSafeNpcDialogue&&canWake){
    e.awake=true
    if(e.lurking){
     e.lurking=false;e.d=dir;e.delay=0
@@ -2122,7 +2185,7 @@ export class Hunt {
       o.hp=min(o.max,o.hp+round(o.max*.18))
       o.buffTimer=300
      }
-     if(dist<72)this.spawnWave(e.x+e.d*18,e.y,e.d,round(e.damage*.6),20)
+     if(dist<72)this.spawnWave(e.x+e.d*18,e.y,e.d,round(e.damage*.6),20,e)
     }else if(a.kind==='shot'){
      const bx=e.x+e.d*15,by=e.y-e.offset-(e.type==='rifle'?24:33)
      this.emit('enemyShot',bx,by,0,e.d)
@@ -2408,7 +2471,7 @@ export class Hunt {
      }
     }
    }else if(!w.hit&&h.act!=='dead'&&h.act!=='climb'&&h.offset<15&&abs(h.y-w.y)<20&&abs(h.x-w.x)<15){
-    if(this.hurt(w.dmg,w.dir,false,26))w.hit=true
+    if(this.hurt(w.dmg,w.dir,false,26,w.attacker||null))w.hit=true
    }
   }
   // Archbishop Malakor Phase 2 Crimson Light Pillars
@@ -2430,7 +2493,10 @@ export class Hunt {
  }
  tick(input){
   this.clock++
-  if(input.action)this.pending={name:input.action,life:8}
+  if(input.action){
+   const life=this.h.act==='hurt'?max(8,this.h.span-this.h.age):8
+   this.pending={name:input.action,life}
+  }
   if(this.freeze>0){this.freeze--;return}
   this.time++
   if(this.p.rush&&!this.victory&&this.h.act!=='dead'&&this.rushStats)this.rushStats.ticks++

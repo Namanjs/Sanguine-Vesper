@@ -4,7 +4,10 @@ import {drawStrike} from '../animation/keyframes.js'
 // integer SculptGrid (5-band chiaroscuro + selout), while focal heads, armor cuirasses, skulls,
 // skeletal ribcages, and every trick/enemy weapon stamp razor-sharp hand-pixeled blueprints.
 import { createTwoBone, solveTwoBone } from '../../engine/anim/ik.js'
-import { createFigure, drawDisplayList, hash2 } from '../../engine/pixelcore.js'
+import { createFigure } from '../../engine/anim/figure.js'
+import { drawDisplayList } from '../../engine/anim/rig.js'
+import { makeStyle, liveStyle } from '../../engine/gfx/batch.js'
+import { hash2 } from '../../engine/core/rng.js'
 import { clamp, R_COAT, R_STEEL, R_LEATHER, R_BRASS, R_WINE, R_BONE, R_HIDE, R_FUR, R_SKIN } from '../world/city.js'
 import {
   INK, stamp, stampRot, compileSprite, relic, VOTIVE_BELL,
@@ -62,10 +65,65 @@ function makeAltPalettes(fig) {
   return { flash, ghost }
 }
 
-function drawFig(r, fig, alt, rx, ry, z, flash, ghost) {
+const STY_FIG = liveStyle({ z: 0.35, occ: 0, emis: 0, outline: null, shade: 'flat' })
+const STY_CLERIC_CORE = liveStyle({ z: 0.371, occ: 0, emis: 120, outline: null, shade: 'flat' })
+const S_EMIS0 = makeStyle({ emis: 0 })
+
+const TMP_SIG = new Int32Array(32)
+function sigMatches(sig, len) {
+  for (let i = 0; i < len; i++) if (sig[i] !== TMP_SIG[i]) return false
+  return true
+}
+function sigStore(sig, len) {
+  for (let i = 0; i < len; i++) sig[i] = TMP_SIG[i]
+}
+function makeSingletonCache() {
+  return { valid: false, sig: new Int32Array(32), a0: 0, a1: 0, a2: 0, a3: 0, a4: 0, a5: 0 }
+}
+function makeDLCache(cap) {
+  return {
+    rx: new Int16Array(cap),
+    ry: new Int16Array(cap),
+    rw: new Int16Array(cap),
+    rh: new Int16Array(cap),
+    key: new Uint8Array(cap),
+    n: 0, nSil: 0, dropped: 0, cap,
+    valid: false,
+    sig: new Int32Array(28),
+    gripX: 0, gripY: 0,
+  }
+}
+function copyListInto(src, dst) {
+  const n = src.n
+  if (n > dst.cap) {
+    let cap = dst.cap || 512
+    while (cap < n) cap <<= 1
+    dst.rx = new Int16Array(cap)
+    dst.ry = new Int16Array(cap)
+    dst.rw = new Int16Array(cap)
+    dst.rh = new Int16Array(cap)
+    dst.key = new Uint8Array(cap)
+    dst.cap = cap
+  }
+  const srx = src.rx, sry = src.ry, srw = src.rw, srh = src.rh, sk = src.key
+  const drx = dst.rx, dry = dst.ry, drw = dst.rw, drh = dst.rh, dk = dst.key
+  for (let i = 0; i < n; i++) {
+    drx[i] = srx[i]; dry[i] = sry[i]; drw[i] = srw[i]; drh[i] = srh[i]; dk[i] = sk[i]
+  }
+  dst.n = n
+  dst.nSil = src.nSil
+  dst.dropped = src.dropped
+}
+
+function drawList(r, list, colors, alt, rx, ry, z, flash, ghost) {
   const b = r.batch
-  b.style({ z, occ: 0, emis: 0, outline: null, shade: 'flat' })
-  drawDisplayList(b, fig.G.list, rx, ry, ghost ? alt.ghost : flash ? alt.flash : fig.colors)
+  STY_FIG.z = z
+  b.style(STY_FIG)
+  drawDisplayList(b, list, rx, ry, ghost ? alt.ghost : flash ? alt.flash : colors)
+}
+
+function drawFig(r, fig, alt, rx, ry, z, flash, ghost) {
+  drawList(r, fig.G.list, fig.colors, alt, rx, ry, z, flash, ghost)
 }
 
 // Break the silhouette into rising cinders after the body has buckled.
@@ -104,7 +162,7 @@ function stampMode(flash, ghost) {
 
 // =================================================================================================
 // 1. THE HUNTER — sculpted organically at both 65px gameplay and 150px title portrait resolutions.
-function buildHunterFig(size, root, march, maxRects) {
+function buildHunterFig(size, root, march, maxRects, k) {
   const fig = createFigure({
     size, root, march, maxRects, outline: INK, selout: true, light: [-0.58, -0.82],
     parts: {
@@ -139,10 +197,77 @@ function buildHunterFig(size, root, march, maxRects) {
     coat: P.velvet, wine: P.lining, leather: P.leather,
     steel: P.iron, brass: P.brass, bone: P.bone, eye: P.eye, skin:P.skin
   })
-  return { fig, alt: makeAltPalettes(fig), tmap }
+  const shape = poly.bind(null, fig)
+  const line = (part, ax, ay, bx, by, width = .52, end = width) =>
+    fig.capsule(ax, ay, bx, by, width * k, end * k, part)
+  const stud = (part, x, y, w, h = w) => fig.ellipse(x, y, w, h, part)
+  return { fig, alt: makeAltPalettes(fig), tmap, shape, line, stud, cache: makeSingletonCache() }
 }
-const HUNTER_PLAY = buildHunterFig([164, 120], [82, 104], 18, 3600)
-const HUNTER_PORT = buildHunterFig([316, 212], [158, 194], 34, 8800)
+const HUNTER_PLAY = buildHunterFig([164, 120], [82, 104], 18, 3600, 1.0)
+const HUNTER_PORT = buildHunterFig([316, 212], [158, 194], 34, 8800, 2.29)
+
+// Pre-allocated 10-slot ring pool for Hunter dash/plunge afterimages (zero re-sculpting!).
+const GHOST_POOL_SIZE = 10
+const GHOST_MAX_STAMPS = 6
+function makeStampRec() {
+  return { sp: null, dx: 0, dy: 0, angle: 0, rot: false, dz: 0 }
+}
+const LAST_HUNTER_STAMPS = Array.from({ length: GHOST_MAX_STAMPS }, makeStampRec)
+let lastHunterStampCount = 0
+function recordHunterStamp(sp, dx, dy, angle, rot, dz) {
+  if (lastHunterStampCount >= GHOST_MAX_STAMPS) return
+  const rec = LAST_HUNTER_STAMPS[lastHunterStampCount++]
+  rec.sp = sp; rec.dx = dx; rec.dy = dy; rec.angle = angle; rec.rot = rot; rec.dz = dz
+}
+const GHOST_POOL = Array.from({ length: GHOST_POOL_SIZE }, () => {
+  const cap = HUNTER_PLAY.fig.G.list.rx.length
+  return {
+    rx: new Int16Array(cap), ry: new Int16Array(cap),
+    rw: new Int16Array(cap), rh: new Int16Array(cap),
+    key: new Uint8Array(cap),
+    n: 0, nSil: 0, dropped: 0, cap,
+    x: 0, y: 0, d: 1,
+    stamps: Array.from({ length: GHOST_MAX_STAMPS }, makeStampRec),
+    nStamps: 0,
+  }
+})
+let ghostRingNext = 0
+
+export function resetHunterGhosts() {
+  ghostRingNext = 0
+  for (let i = 0; i < GHOST_POOL_SIZE; i++) {
+    GHOST_POOL[i].n = 0
+    GHOST_POOL[i].nStamps = 0
+  }
+}
+
+export function captureHunterGhost(rx, ry, d) {
+  const id = ghostRingNext
+  ghostRingNext = (ghostRingNext + 1) % GHOST_POOL_SIZE
+  const slot = GHOST_POOL[id]
+  copyListInto(HUNTER_PLAY.fig.G.list, slot)
+  slot.x = rx; slot.y = ry; slot.d = d
+  slot.nStamps = lastHunterStampCount
+  for (let i = 0; i < lastHunterStampCount; i++) {
+    const s = LAST_HUNTER_STAMPS[i], dst = slot.stamps[i]
+    dst.sp = s.sp; dst.dx = s.dx; dst.dy = s.dy; dst.angle = s.angle; dst.rot = s.rot; dst.dz = s.dz
+  }
+  return id
+}
+
+export function drawHunterGhost(r, slotId) {
+  if (slotId < 0 || slotId >= GHOST_POOL_SIZE) return
+  const slot = GHOST_POOL[slotId]
+  if (slot.n === 0) return
+  const z = 0.405
+  drawList(r, slot, HUNTER_PLAY.fig.colors, HUNTER_PLAY.alt, slot.x, slot.y, z, false, true)
+  const b = r.batch, x = slot.x, y = slot.y, d = slot.d
+  for (let i = 0, n = slot.nStamps; i < n; i++) {
+    const st = slot.stamps[i]
+    if (st.rot) stampRot(b, st.sp, x + st.dx, y + st.dy, st.angle, d, z + st.dz, 2)
+    else stamp(b, st.sp, x + st.dx, y + st.dy, d, z + st.dz, 2)
+  }
+}
 
 // Shaped articulated gauntleted hands wrapping cleanly over hilts (curved knuckles & thumb!).
 const GRIP = compileSprite([
@@ -311,25 +436,54 @@ const PROF_H_UARM  = [[0, 3.0, 2.7, 0], [0.45, 2.7, 2.4, 0.25], [1, 2.1, 1.9, 0]
 const PROF_H_FARM  = [[0, 2.3, 2.1, 0], [0.32, 2.4, 2.1, 0.25], [0.82, 1.8, 1.6, 0], [1, 1.6, 1.5, 0]]
 
 function drawHunter(r, e, t, portrait, ghost, lightDir) {
-  const { fig, alt, tmap } = portrait ? HUNTER_PORT : HUNTER_PLAY
+  const kit = portrait ? HUNTER_PORT : HUNTER_PLAY
+  const { fig, alt, tmap, shape, line, stud, cache } = kit
   const P = fig.part
   const k = portrait ? 2.29 : 1.0
   const m=e.act, f=e.age, shoot=m==='gun', climb=m==='climb'
   const pose=e.pose
-  const clock=portrait?t:pose.time
+  const clock=portrait?(t&~1):pose.time
+  const pistolOut = portrait || (shoot && (!pose.ext || f<20)) || (m==='idle' && !pose.brace)
+  const isBlade = !portrait && pose.blade
+  const wAng = portrait ? -0.56 : pose.angle
+  const qlx = lightDir ? round(lightDir[0] * 20) : -12
+  const qly = lightDir ? round(lightDir[1] * 20) : -16
+  const qgust = round(clamp((e.gust || 0) * 0.13, -2.4, 2.4) * 10)
+  let sigLen = 0
+  if (portrait) {
+    TMP_SIG[0] = qlx; TMP_SIG[1] = qly; TMP_SIG[2] = e.d; TMP_SIG[3] = clock; TMP_SIG[4] = qgust
+    sigLen = 5
+  } else if (pose) {
+    const vialOut = ((m === 'heal' && f > 6 && f < 32) || (m === 'bomb' && f < 10)) ? 1 : 0
+    const attireCode = !e.attire || e.attire === 'hunter' ? 0 : e.attire === 'inquisitor' ? 1 : e.attire === 'charnel' ? 2 : e.attire === 'choir' ? 3 : 4
+    TMP_SIG[0] = qlx; TMP_SIG[1] = qly; TMP_SIG[2] = e.d; TMP_SIG[3] = clock; TMP_SIG[4] = qgust
+    TMP_SIG[5] = (pistolOut ? 1 : 0) | (climb ? 2 : 0) | (vialOut ? 4 : 0) | (attireCode << 3)
+    TMP_SIG[6] = round(pose.lean * 4); TMP_SIG[7] = round(pose.hipV * 4); TMP_SIG[8] = round(pose.shV * 4)
+    TMP_SIG[9] = round(pose.hip * 4); TMP_SIG[10] = round(pose.front * 4); TMP_SIG[11] = round(pose.back * 4)
+    TMP_SIG[12] = round(pose.heel * 4); TMP_SIG[13] = round(pose.rear * 4)
+    TMP_SIG[14] = round(pose.toe * 16); TMP_SIG[15] = round(pose.spur * 16)
+    TMP_SIG[16] = round(pose.support * 4); TMP_SIG[17] = round(pose.lower * 4)
+    TMP_SIG[18] = round(pose.pitch * 32); TMP_SIG[19] = round(pose.arm * 4)
+    TMP_SIG[20] = round(pose.grip * 4); TMP_SIG[21] = round(pose.gripV * 4)
+    TMP_SIG[22] = round(pose.drift * 4); TMP_SIG[23] = round(pose.flutter * 4)
+    sigLen = 24
+  }
+
+  let offX, offY, gripX, gripY, pxX, pxY
+  if (sigLen > 0 && cache.valid && sigMatches(cache.sig, sigLen)) {
+    offX = cache.a0; offY = cache.a1
+    gripX = cache.a2; gripY = cache.a3
+    pxX = cache.a4; pxY = cache.a5
+  } else {
   const wind=sin(clock*.088)*1.2+clamp((e.gust||0)*.13,-2.4,2.4)
   const wind2=cos(clock*.125)
   const lean=portrait?3.8:pose.lean
   const hipV=portrait?29:pose.hipV
-  const shV=portrait?round((47+sin(t*.056)*.59)*k)/k:pose.shV
+  const shV=portrait?round((47+sin(clock*.056)*.59)*k)/k:pose.shV
   const hip=portrait?lean*.36:pose.hip, shoulder=lean, neck=lean+1.5
   const lag=portrait?0:pose.flutter
   applyLight(fig, lightDir)
   fig.begin({turn:e.d,sx:k,sy:k})
-  const shape = poly.bind(null, fig)
-  const line = (part, ax, ay, bx, by, width=.52, end=width) =>
-    fig.capsule(ax, ay, bx, by, width*k, end*k, part)
-  const stud = (part,x,y,w,h=w) => fig.ellipse(x,y,w,h,part)
 
   const drift=portrait?5:pose.drift
   hunterCape(fig,shoulder,shV,clock,e.gust||0,drift,lag,portrait)
@@ -459,7 +613,6 @@ function drawHunter(r, e, t, portrait, ghost, lightDir) {
 
   // Far arm (pistol / support grip / vial).
   const shFarU = shoulder + 3.2, shFarV = shV - 1.5
-  const pistolOut = portrait || (shoot && (!pose.ext || f<20)) || (m==='idle' && !pose.brace)
   const gunU = shoulder + (portrait ? 18.4 : pose.support), gunV = shV - (portrait ? 3.55 : pose.lower)
   fig.limb(shFarU, shFarV, gunU, gunV, 10, 9.4, -1, 2.1*k, 1.7*k, 1.4*k, P.back)
   const offU=fig.joint.eu, offV=fig.joint.ev
@@ -609,11 +762,9 @@ function drawHunter(r, e, t, portrait, ghost, lightDir) {
   fig.reframe({rot:0})
 
   // Bind the arm and the weapon to a common grip.
-  const isBlade = !portrait && pose.blade
   const arm = portrait ? x - 4.2 : pose.arm
   const handU = portrait ? lean + 10.1 : pose.grip
   const handV = portrait ? shV - 15.8 : pose.gripV
-  const wAng = portrait ? -0.56 : pose.angle
   fig.limb(arm, y - 2, handU, handV, 10.9, 10.5, -1, 2.1*k, 1.7*k, 1.4*k, P.sleeve)
   const {ju:elbow, jv:elbowV, eu:grip, ev:gripV} = fig.joint
   // The vambrace is a tapered steel shell over the glove. Keep the
@@ -726,38 +877,65 @@ function drawHunter(r, e, t, portrait, ghost, lightDir) {
     addBounceRim(fig, [P.sash, P.lining], fig.info.key0[P.sash] + 3, 3)
   })
 
+  fig.at(offU, offV, PT); offX = PT[0]; offY = PT[1]
+  fig.at(grip, gripV, PT); gripX = PT[0]; gripY = PT[1]
+  fig.at(px, py, PT); pxX = PT[0]; pxY = PT[1]
+  if (sigLen > 0) {
+    cache.a0 = offX; cache.a1 = offY
+    cache.a2 = gripX; cache.a3 = gripY
+    cache.a4 = pxX; cache.a5 = pxY
+    sigStore(cache.sig, sigLen)
+    cache.valid = true
+  }
+  }
+
   const rx = round(e.x), ry = round(e.y)
   const z = ghost ? 0.405 : 0.35
   const smode = stampMode(e.flash > 0, ghost)
   drawFig(r, fig, alt, rx, ry, z, e.flash > 0, ghost)
 
   const b = r.batch
+  const rec = !portrait && !ghost
+  if (rec) lastHunterStampCount = 0
 
-  if(e.wpn===4&&e.ext&&!portrait&&!shoot&&!climb&&['idle','swing','step','execute'].includes(m)){
-    fig.at(offU,offV,PT)
-    stampRot(b,relic(4,25),rx+PT[0],ry+PT[1],m==='swing'?-.84-wAng*.45:m==='execute'?1.2-wAng*.9:.64,e.d,z-.001,smode)
-    stamp(b,pistolHand,rx+PT[0],ry+PT[1],e.d,z-.002,smode)
+  if(e.wpn===4&&e.ext&&!portrait&&!shoot&&!climb&&(m==='idle'||m==='swing'||m==='step'||m==='execute')){
+    const offSp = relic(4, 25)
+    const offAng = m==='swing'?-.84-wAng*.45:m==='execute'?1.2-wAng*.9:.64
+    stampRot(b,offSp,rx+offX,ry+offY,offAng,e.d,z-.001,smode)
+    stamp(b,pistolHand,rx+offX,ry+offY,e.d,z-.002,smode)
+    if (rec) {
+      recordHunterStamp(offSp, offX, offY, offAng, true, -.001)
+      recordHunterStamp(pistolHand, offX, offY, 0, false, -.002)
+    }
   }else if (pistolOut) {
-    fig.at(offU,offV,PT)
     const gAng=portrait ? .81 : pose.pistol
-    stampRot(b,portrait?PORTRAIT_PISTOL:WP_PISTOL,rx+PT[0],ry+PT[1],gAng,e.d,z-.001,smode)
-    stamp(b,portrait?portraitPistolHand:pistolHand,rx+PT[0],ry+PT[1],e.d,z-.002,smode)
+    const gunSp=portrait?PORTRAIT_PISTOL:WP_PISTOL
+    const handSp=portrait?portraitPistolHand:pistolHand
+    stampRot(b,gunSp,rx+offX,ry+offY,gAng,e.d,z-.001,smode)
+    stamp(b,handSp,rx+offX,ry+offY,e.d,z-.002,smode)
+    if (rec) {
+      recordHunterStamp(gunSp, offX, offY, gAng, true, -.001)
+      recordHunterStamp(handSp, offX, offY, 0, false, -.002)
+    }
   }
 
   if (!climb) {
-    fig.at(grip, gripV, PT)
     const wp = portrait ? WP_PORTRAIT_CLEAVER
       : e.wpn>=2 ? relic(e.wpn,pose.length,e.wpn===2&&m!=='swing'?round(6+2*sin(t*.12)):0)
       : (isBlade ? SWORD_FORMS : SAW_FORMS)[pose.lock]
-    stampRot(b, wp, rx + PT[0], ry + PT[1], wAng, e.d, z - 0.004, smode)
+    stampRot(b, wp, rx + gripX, ry + gripY, wAng, e.d, z - 0.004, smode)
+    if (rec) recordHunterStamp(wp, gripX, gripY, wAng, true, -0.004)
     if (!portrait && pose.brace) {
-      fig.at(offU, offV, PT2)
-      stampRot(b,hunterFist,rx+PT2[0],ry+PT2[1],wAng,e.d,z-.005,smode)
+      stampRot(b,hunterFist,rx+offX,ry+offY,wAng,e.d,z-.005,smode)
+      if (rec) recordHunterStamp(hunterFist, offX, offY, wAng, true, -0.005)
     }
     if(!portrait&&m==='swing'){
-      fig.at(px,py,PT2)
-      drawStrike(b,e,rx+PT2[0],ry+PT2[1],rx+PT[0],ry+PT[1],z,smode)
-    }else stampRot(b,portrait?portraitFist:hunterFist,rx+PT[0],ry+PT[1],wAng,e.d,z-.006,smode)
+      drawStrike(b,e,rx+pxX,ry+pxY,rx+gripX,ry+gripY,z,smode)
+    }else{
+      const fistSp = portrait?portraitFist:hunterFist
+      stampRot(b,fistSp,rx+gripX,ry+gripY,wAng,e.d,z-.006,smode)
+      if (rec) recordHunterStamp(fistSp, gripX, gripY, wAng, true, -0.006)
+    }
   }
 }
 
@@ -841,6 +1019,44 @@ function drawHuntsman(r,e,t,lightDir){
   const broad=saw?9:6.2
   const flutter=sin(p.time*.104+e.home)*1.5+abs(stride)*3+p.drag*.84
   const hem=hip-(fork?22:rifle?19:16)-flutter
+  const long=fork||rifle
+  const support=12-9*p.work-3*max(0,p.twist)
+  const farU=long?hand+cos(angle)*support:x+12+3*p.twist
+  const farV=long?height+sin(angle)*support:y-17-5*p.twist+2*stride
+  const deadCinder=e.act==='dead'&&e.age>24
+  const ent=e._ent||e
+  const rx=round(e.x),ry=round(e.y),mode=stampMode(e.flash>0,false)
+  let cache=ent._dlCache
+  if(!deadCinder){
+    TMP_SIG[0]=lightDir?round(lightDir[0]*20):-12
+    TMP_SIG[1]=lightDir?round(lightDir[1]*20):-16
+    TMP_SIG[2]=e.d
+    TMP_SIG[3]=round(x*2);TMP_SIG[4]=round(y*2);TMP_SIG[5]=round(hip*2);TMP_SIG[6]=round(waist*2)
+    TMP_SIG[7]=round(hand*2);TMP_SIG[8]=round(height*2);TMP_SIG[9]=round(arm*2)
+    TMP_SIG[10]=round(p.front*2);TMP_SIG[11]=round(p.back*2);TMP_SIG[12]=round(p.lift*2);TMP_SIG[13]=round(p.heel*2)
+    TMP_SIG[14]=round(p.toe*10);TMP_SIG[15]=round(p.spur*10)
+    TMP_SIG[16]=round(farU*2);TMP_SIG[17]=round(farV*2)
+    TMP_SIG[18]=round(flutter*2);TMP_SIG[19]=round(p.pitch*32)
+    TMP_SIG[20]=torch?round(sin(p.time*.18)*1.1):0
+    TMP_SIG[21]=(torch||fork)?round((hip-4+stride*1.2-p.drag*.6)*2):0
+    if(cache&&cache.valid&&sigMatches(cache.sig,22)){
+      drawList(r,cache,fig.colors,kit.alt,rx,ry,.38,e.flash>0,false)
+      if(e.act==='dead'&&e.age>30)return
+      const gx=rx+round(cache.gripX),gy=ry+round(cache.gripY)
+      stampRot(r.batch,e.variant==='cantor'?VOTIVE_BELL:arms[type],gx,gy,angle,e.d,.375,mode)
+      stamp(r.batch,GRIP,gx,gy,e.d,.372,mode)
+      if(long)stamp(r.batch,GRIP,gx+e.d*cos(angle)*support,gy-sin(angle)*support,e.d,.372,mode)
+      if(torch){
+        const fl=ent._flame||(ent._flame=[0,0])
+        fl[0]=gx+round(e.d*cos(angle)*20);fl[1]=gy-round(sin(angle)*20)
+        e.flame=fl
+      }
+      return
+    }
+  }else if(cache){
+    cache.valid=false
+  }
+
   applyLight(fig,lightDir)
   fig.begin({turn:e.d})
 
@@ -873,11 +1089,7 @@ function drawHuntsman(r,e,t,lightDir){
   }
 
   // Far arm (brace hand on long weapons, curved knotted hand on torch/saw).
-  const long=fork||rifle
-  const support=12-9*p.work-3*max(0,p.twist)
-  const u=long?hand+cos(angle)*support:x+12+3*p.twist
-  const v=long?height+sin(angle)*support:y-17-5*p.twist+2*stride
-  fig.limb(x+4,y-2,u,v,12,11,-1,2.6,2.0,1.6,P.far)
+  fig.limb(x+4,y-2,farU,farV,12,11,-1,2.6,2.0,1.6,P.far)
   limbSegment(fig,fig.joint.ju,fig.joint.jv,fig.joint.eu,fig.joint.ev,PROF_MOB_FARM,P.far)
   if(!long) {
     dot(P.hide,fig.joint.eu,fig.joint.ev,2.4,2.6)
@@ -981,15 +1193,25 @@ function drawHuntsman(r,e,t,lightDir){
     addBounceRim(fig,[P.coat,P.dark],fig.info.key0[P.folds]+2,3)
   })
 
-  const rx=round(e.x),ry=round(e.y),mode=stampMode(e.flash>0,false)
+  fig.at(grip,gv,PT)
+  if(!deadCinder){
+    if(!cache)cache=ent._dlCache=makeDLCache(max(512,fig.G.list.n))
+    copyListInto(fig.G.list,cache)
+    cache.gripX=PT[0];cache.gripY=PT[1]
+    sigStore(cache.sig,22)
+    cache.valid=true
+  }
   drawEnemy(r,e,kit,rx,ry,.38)
   if(e.act==='dead'&&e.age>30)return
-  fig.at(grip,gv,PT)
   const gx=rx+round(PT[0]),gy=ry+round(PT[1])
   stampRot(r.batch,e.variant==='cantor'?VOTIVE_BELL:arms[type],gx,gy,angle,e.d,.375,mode)
   stamp(r.batch,GRIP,gx,gy,e.d,.372,mode)
   if(long)stamp(r.batch,GRIP,gx+e.d*cos(angle)*support,gy-sin(angle)*support,e.d,.372,mode)
-  if(torch)e.flame=[gx+round(e.d*cos(angle)*20),gy-round(sin(angle)*20)]
+  if(torch){
+    const fl=ent._flame||(ent._flame=[0,0])
+    fl[0]=gx+round(e.d*cos(angle)*20);fl[1]=gy-round(sin(angle)*20)
+    e.flame=fl
+  }
 }
 
 // Father Valen, first phase — imposing blindfolded ecclesiastical duelist (~75px).
@@ -1031,7 +1253,7 @@ const VALEN_P1 = (() => {
     coat: P.cassock, wine: P.lining, leather: P.leather, skin: P.skin,
     fur: P.beard, steel: P.iron, bone: P.stole, brass: P.brass
   })
-  return { fig, alt: makeAltPalettes(fig), tmap }
+  return { fig, alt: makeAltPalettes(fig), tmap, cache: makeSingletonCache() }
 })()
 
 // Bespoke anatomical limb profiles for human duelist proportions.
@@ -1041,9 +1263,10 @@ const PROF_DUEL_UARM  = [[0, 3.8, 3.4, 0], [0.45, 3.4, 3.0, 0.3], [1, 2.6, 2.4, 
 const PROF_DUEL_FARM  = [[0, 2.8, 2.6, 0], [0.3, 2.9, 2.5, 0.3], [0.8, 2.2, 2.0, 0], [1, 1.9, 1.8, 0]]
 
 function drawValen(r, e, t, lightDir) {
-  const { fig, alt, tmap } = VALEN_P1
+  const { fig, alt, tmap, cache } = VALEN_P1
   const P = fig.part
   const bp = e.pose
+  const ct = bp ? bp.time : t
   const m = e.act || 'idle', f = e.age || 0, a = e.attack
   const walk = abs(e.vx || 0) > 0.2, step = e.stride || 0
   const hurt = m === 'hurt', kneel = m === 'kneel', swing = m === 'swing'
@@ -1051,9 +1274,9 @@ function drawValen(r, e, t, lightDir) {
   const prep = swing ? clamp(f / max(1, a.wind - 2)) ** 1.15 : 0
   const cut = swing ? clamp((f - a.wind + 2) / 5) : 0
   const rec = swing ? clamp((f - a.wind - 5) / 14) : 0
-  const wind = sin(t * 0.088) * 1.4 + clamp((e.gust || 0) * 0.14, -2.5, 2.5)
-  const wind2 = cos(t * 0.125)
-  const breath = walk ? 0 : sin(t * 0.052 + e.home * 0.1) * 0.65
+  const wind = sin(ct * 0.088) * 1.4 + clamp((e.gust || 0) * 0.14, -2.5, 2.5)
+  const wind2 = cos(ct * 0.125)
+  const breath = walk ? 0 : sin(ct * 0.052 + e.home * 0.1) * 0.65
   const shudder = change ? sin(f * 1.1) * 1.6 : 0
   const hunch = change ? clamp(f / 36) : 0
 
@@ -1069,15 +1292,76 @@ function drawValen(r, e, t, lightDir) {
   const hip = bp ? bp.hip : (lean * 0.38)
   const shoulder = bp ? bp.shoulder : lean
   const neck = bp ? bp.neck : (lean + 1.8)
+  const drift = bp ? (6 + bp.drift) : (walk ? 15 : 6 + abs(lean) * 0.45)
 
+  const twoHand = e.ext && !shoot && !change && m !== 'dead'
+  let wAng = bp ? bp.wAng : (twoHand ? 0.56 : 0.68)
+  let handU = bp ? bp.handU : (shoulder + (twoHand ? 1.5 : 8.5))
+  let handV = bp ? bp.handV : (shV - (twoHand ? 16.5 : 13.5))
+  if (!bp) {
+    if (swing && !shoot) {
+      const rev = a.reverse
+      if (rev) {
+        wAng = (wAng * (1 - prep) - 1.48 * prep) * (1 - cut) + 1.38 * cut
+        handU = shoulder + (4 - 9.5 * prep + 16.5 * cut)
+        handV = shV - (15 + 4.5 * prep - 11.5 * cut)
+      } else {
+        wAng = (wAng * (1 - prep) + 2.28 * prep) * (1 - cut) - 0.78 * cut
+        handU = shoulder + (4 - 11.5 * prep + 17.5 * cut)
+        handV = shV - (12 - 14.5 * prep + 16.0 * cut)
+      }
+    } else if (shoot) {
+      wAng = -0.34; handU = shoulder - 6.5; handV = shV - 14.2
+    } else if (kneel) {
+      wAng = -0.58; handU = shoulder + 7.5; handV = shV - 14.5
+    } else if (change) {
+      wAng = -0.62; handU = shoulder + 5 + shudder; handV = shV - 13.0
+    }
+  }
+  const shNearU = shoulder - 5.0, shNearV = shV - 2.0
+  {
+    const dx = handU - shNearU, dy = handV - shNearV, d = Math.hypot(dx, dy) || 1
+    if (d > 23.8) { handU = shNearU + dx * 23.8 / d; handV = shNearV + dy * 23.8 / d }
+  }
+  const shFarU = shoulder + 4.6, shFarV = shV - 2.0
+  let gu = shoulder + (bp ? bp.gunReach : (shoot ? 19.5 - 4.2 * cut : 12.5))
+  let gv = shV - (bp ? bp.gunDrop : (shoot ? 4.2 - 2.5 * cut : 14.5))
+  if (twoHand) { gu = handU + cos(wAng) * 19.5; gv = handV + sin(wAng) * 19.5 }
+  else if (!bp && kneel) { gu = shoulder + 10; gv = shV - 18 }
+  else if (!bp && change) { gu = shoulder + 11 - shudder; gv = shV - 4 }
+  {
+    const dx = gu - shFarU, dy = gv - shFarV, d = Math.hypot(dx, dy) || 1
+    if (d > 22.8) { gu = shFarU + dx * 22.8 / d; gv = shFarV + dy * 22.8 / d }
+  }
+  const strideS = walk ? sin(step) * 10.5 : 0
+  const fBackU = bp ? bp.backX : (walk ? -strideS - 1.8 : kneel ? -9.5 : swing && !shoot ? -7.5 - 2 * cut : -7.8)
+  const fFrontU = bp ? bp.frontX : (walk ? strideS + 2.6 : kneel ? 9.5 : swing && !shoot ? 8.5 + 4 * cut : 7.8)
+  const fBackV = bp ? bp.backY : (walk ? max(0, -cos(step) * 5.2) : 0)
+  const fFrontV = bp ? bp.frontY : (walk ? max(0, cos(step) * 5.2) : 0)
+  const headPitch = round((bp ? bp.headPitch : (kneel ? 0.36 : change ? 0.28 : hurt ? -0.22 : swing && !shoot ? (-0.12 * prep + 0.18 * cut) : 0.04 * sin(ct * 0.055))) * 32) / 32
+
+  TMP_SIG[0] = lightDir ? round(lightDir[0] * 20) : -12
+  TMP_SIG[1] = lightDir ? round(lightDir[1] * 20) : -16
+  TMP_SIG[2] = e.d
+  TMP_SIG[3] = (walk ? 1 : 0) | (twoHand ? 2 : 0)
+  TMP_SIG[4] = round(hipV * 2); TMP_SIG[5] = round(shV * 2); TMP_SIG[6] = round(hip * 2)
+  TMP_SIG[7] = round(shoulder * 2); TMP_SIG[8] = round(neck * 2); TMP_SIG[9] = round(drift * 2)
+  TMP_SIG[10] = round(fBackU * 2); TMP_SIG[11] = round(fFrontU * 2)
+  TMP_SIG[12] = round(fBackV * 2); TMP_SIG[13] = round(fFrontV * 2)
+  TMP_SIG[14] = round(handU * 2); TMP_SIG[15] = round(handV * 2)
+  TMP_SIG[16] = round(gu * 2); TMP_SIG[17] = round(gv * 2)
+  TMP_SIG[18] = round(headPitch * 32); TMP_SIG[19] = round(wind * 2); TMP_SIG[20] = round(wind2 * 2)
+
+  let offX, offY, gripX, gripY
+  if (cache.valid && sigMatches(cache.sig, 21)) {
+    offX = cache.a0; offY = cache.a1; gripX = cache.a2; gripY = cache.a3
+  } else {
   applyLight(fig, lightDir)
   fig.begin({ turn: e.d, shear: walk ? 0.045 : 0 })
-  const shape = poly.bind(null, fig)
   const line = (part, ax, ay, bx, by, w = 0.58, end = w) => fig.capsule(ax, ay, bx, by, w, end, part)
   const stud = (part, x, y, w, h = w) => fig.ellipse(x, y, w, h, part)
 
   // 1. WEIGHTED BACK CASSOCK & CRIMSON LITURGICAL LINING (organic gravity drape, zero flat triangles!).
-  const drift = bp ? (6 + bp.drift) : (walk ? 15 : 6 + abs(lean) * 0.45)
   const hemX = hip - 26 - drift * 0.85 - wind * 1.5
   const hemY = Math.min(hipV - 5, 5.0 + drift * 0.34 + wind2 * 1.1)
   clothDrape(fig,
@@ -1092,16 +1376,10 @@ function drawValen(r, e, t, lightDir) {
   )
 
   // 2. ANATOMICAL LEGS & TAILORED RIDING BOOTS WITH CURVED STEEL KNEE POLEYNS & GREAVES!
-  const strideS = walk ? sin(step) * 10.5 : 0
   for (const s of [-1, 1]) {
     const far = s < 0
-    const fu = bp ? (far ? bp.backX : bp.frontX)
-      : (walk ? (far ? -strideS : strideS) + (far ? -1.8 : 2.6)
-      : kneel ? (far ? -9.5 : 9.5)
-      : swing && !shoot ? (far ? -7.5 - 2 * cut : 8.5 + 4 * cut)
-      : s * 7.8)
-    const fv = bp ? (far ? bp.backY : bp.frontY)
-      : (walk ? max(0, (far ? -cos(step) : cos(step)) * 5.2) : 0)
+    const fu = far ? fBackU : fFrontU
+    const fv = far ? fBackV : fFrontV
     const x0 = hip + s * 2.6
     // Solve IK via limb, then over-sculpt organic thigh, calf & contoured riding boot!
     fig.limb(x0, hipV, fu, fv + 3.2, 15.8, 15.0, 1, 2.5, 2.0, 1.5, far ? P.legFar : P.breeches)
@@ -1135,51 +1413,7 @@ function drawValen(r, e, t, lightDir) {
     }
   }
 
-  // 3. WEAPON STANCE & IK ARM TARGETS (clean clearance over flagstones; exact wrist anchors!).
-  const twoHand = e.ext && !shoot && !change && m !== 'dead'
-  let wAng = bp ? bp.wAng : (twoHand ? 0.56 : 0.68)
-  let handU = bp ? bp.handU : (shoulder + (twoHand ? 1.5 : 8.5))
-  let handV = bp ? bp.handV : (shV - (twoHand ? 16.5 : 13.5))
-  if (!bp) {
-    if (swing && !shoot) {
-      const rev = a.reverse
-      if (rev) {
-        wAng = (wAng * (1 - prep) - 1.48 * prep) * (1 - cut) + 1.38 * cut
-        handU = shoulder + (4 - 9.5 * prep + 16.5 * cut)
-        handV = shV - (15 + 4.5 * prep - 11.5 * cut)
-      } else {
-        wAng = (wAng * (1 - prep) + 2.28 * prep) * (1 - cut) - 0.78 * cut
-        handU = shoulder + (4 - 11.5 * prep + 17.5 * cut)
-        handV = shV - (12 - 14.5 * prep + 16.0 * cut)
-      }
-    } else if (shoot) {
-      wAng = -0.34
-      handU = shoulder - 6.5
-      handV = shV - 14.2
-    } else if (kneel) {
-      wAng = -0.58; handU = shoulder + 7.5; handV = shV - 14.5
-    } else if (change) {
-      wAng = -0.62; handU = shoulder + 5 + shudder; handV = shV - 13.0
-    }
-  }
-
-  const shNearU = shoulder - 5.0, shNearV = shV - 2.0
-  {
-    const dx = handU - shNearU, dy = handV - shNearV, d = Math.hypot(dx, dy) || 1
-    if (d > 23.8) { handU = shNearU + dx * 23.8 / d; handV = shNearV + dy * 23.8 / d }
-  }
-
   // Far arm (aims flared blunderbuss OR braces 2H halberd shaft!).
-  const shFarU = shoulder + 4.6, shFarV = shV - 2.0
-  let gu = shoulder + (bp ? bp.gunReach : (shoot ? 19.5 - 4.2 * cut : 12.5))
-  let gv = shV - (bp ? bp.gunDrop : (shoot ? 4.2 - 2.5 * cut : 14.5))
-  if (twoHand) { gu = handU + cos(wAng) * 19.5; gv = handV + sin(wAng) * 19.5 }
-  else if (!bp && kneel) { gu = shoulder + 10; gv = shV - 18 }
-  else if (!bp && change) { gu = shoulder + 11 - shudder; gv = shV - 4 }
-  {
-    const dx = gu - shFarU, dy = gv - shFarV, d = Math.hypot(dx, dy) || 1
-    if (d > 22.8) { gu = shFarU + dx * 22.8 / d; gv = shFarV + dy * 22.8 / d }
-  }
   fig.limb(shFarU, shFarV, gu, gv, 12.0, 11.4, -1, 2.8, 2.2, 1.7, P.cassockFar)
   const offU=fig.joint.eu, offV=fig.joint.ev
   limbSegment(fig, fig.joint.ju, fig.joint.jv, offU, offV, PROF_DUEL_FARM, P.bootFar, P.iron)
@@ -1278,7 +1512,6 @@ function drawValen(r, e, t, lightDir) {
   ], P.lining, 3)
 
   // Curved streaming ivory blindfold tails whipping smoothly BACKWARD behind the nape!
-  const headPitch = round((bp ? bp.headPitch : (kneel ? 0.36 : change ? 0.28 : hurt ? -0.22 : swing && !shoot ? (-0.12 * prep + 0.18 * cut) : 0.04 * sin(t * 0.055))) * 32) / 32
   const tailFlut = wind * 1.15 + (walk ? -2.4 : 0)
   splineRibbon(fig, [
     [neck - 4, y + 9.5, 1.6, 1.5],
@@ -1347,24 +1580,28 @@ function drawValen(r, e, t, lightDir) {
     addBounceRim(fig, [P.cassock, P.cassockFar], kCoatBounce, 3)
   })
 
+  fig.at(offU, offV, PT2); offX = PT2[0]; offY = PT2[1]
+  fig.at(gripU, gripV, PT); gripX = PT[0]; gripY = PT[1]
+  cache.a0 = offX; cache.a1 = offY; cache.a2 = gripX; cache.a3 = gripY
+  sigStore(cache.sig, 21)
+  cache.valid = true
+  }
+
   const rx = round(e.x), ry = round(e.y)
   const smode = stampMode(e.flash > 0, false)
   drawFig(r, fig, alt, rx, ry, 0.38, e.flash > 0, false)
 
   const b = r.batch
   if (!twoHand) {
-    fig.at(offU, offV, PT2)
     const gunAng = bp ? bp.gunAng : (shoot ? 0.05 + 0.22 * cut : kneel ? -1.1 : -0.58)
-    stampRot(b, WP_BLUNDERBUSS, rx + PT2[0], ry + PT2[1], gunAng, e.d, 0.377, smode)
-    stamp(b, GRIP, rx + PT2[0], ry + PT2[1], e.d, 0.376, smode)
+    stampRot(b, WP_BLUNDERBUSS, rx + offX, ry + offY, gunAng, e.d, 0.377, smode)
+    stamp(b, GRIP, rx + offX, ry + offY, e.d, 0.376, smode)
   }
-  fig.at(gripU, gripV, PT)
-  stampRot(b, e.ext ? WP_VALEN_AXE_2H : WP_VALEN_AXE_1H, rx + PT[0], ry + PT[1], wAng, e.d, 0.375, smode)
+  stampRot(b, e.ext ? WP_VALEN_AXE_2H : WP_VALEN_AXE_1H, rx + gripX, ry + gripY, wAng, e.d, 0.375, smode)
   if (twoHand) {
-    fig.at(offU, offV, PT2)
-    stamp(b, GRIP, rx + PT2[0], ry + PT2[1], e.d, 0.373, smode)
+    stamp(b, GRIP, rx + offX, ry + offY, e.d, 0.373, smode)
   }
-  stamp(b, GRIP, rx + PT[0], ry + PT[1], e.d, 0.372, smode)
+  stamp(b, GRIP, rx + gripX, ry + gripY, e.d, 0.372, smode)
 }
 
 // The Executioner carries a ruined shrine on his shoulders. A separate
@@ -1377,10 +1614,33 @@ const PROF_TROLL_UARM  = [[0, 10.6, 9.2, 0], [0.38, 10.2, 8.8, 1.4], [1, 6.8, 6.
 const PROF_TROLL_FARM  = [[0, 6.8, 6.0, 0], [0.32, 7.4, 6.4, -1.0], [1, 5.2, 4.6, 0]]
 
 function drawTroll(r,e,t,lightDir){
-  const {fig,P,tmap,cut,line,dot,rivet,chain}=gaoler
+  const {fig,P,tmap,line,dot,rivet,chain}=gaoler
   const p=e.pose
   const {x,y,waist,hip,stride,angle:ang,hand:hu,height:hv}=p
   const swing=sin(p.time*.091)*1.3+stride*3-p.drag
+  const deadCinder=e.act==='dead'&&e.age>24
+  const ent=e._ent||e
+  const rx=round(e.x),ry=round(e.y),mode=stampMode(e.flash>0,false)
+  let cache=ent._dlCache
+  if(!deadCinder){
+    TMP_SIG[0]=lightDir?round(lightDir[0]*20):-12
+    TMP_SIG[1]=lightDir?round(lightDir[1]*20):-16
+    TMP_SIG[2]=e.d
+    TMP_SIG[3]=round(x*2);TMP_SIG[4]=round(y*2);TMP_SIG[5]=round(waist*2);TMP_SIG[6]=round(hip*2)
+    TMP_SIG[7]=round(p.arm*2);TMP_SIG[8]=round(hu*2);TMP_SIG[9]=round(hv*2)
+    TMP_SIG[10]=round(p.front*2);TMP_SIG[11]=round(p.back*2);TMP_SIG[12]=round(p.lift*2);TMP_SIG[13]=round(p.heel*2)
+    TMP_SIG[14]=round((x+21+5*p.twist)*2);TMP_SIG[15]=round((y-23-9*p.twist+stride*3)*2)
+    TMP_SIG[16]=round(swing*2);TMP_SIG[17]=round(p.pitch*32)
+    if(cache&&cache.valid&&sigMatches(cache.sig,18)){
+      drawList(r,cache,fig.colors,gaoler.alt,rx,ry,.38,e.flash>0,false)
+      if(e.act==='dead'&&e.age>30)return
+      stampRot(r.batch,WP_CATHEDRAL_SLAB,rx+cache.gripX,ry+cache.gripY,ang,e.d,.375,mode)
+      stamp(r.batch,GRIP_LARGE,rx+cache.gripX,ry+cache.gripY,e.d,.374,mode)
+      return
+    }
+  }else if(cache){
+    cache.valid=false
+  }
   applyLight(fig,lightDir)
   fig.begin({turn:e.d})
 
@@ -1502,10 +1762,16 @@ function drawTroll(r,e,t,lightDir){
     addBounceRim(fig,[P.coat,P.strap,P.hide],fig.info.key0[P.hide]+3,3)
   })
 
-  const rx=round(e.x),ry=round(e.y),mode=stampMode(e.flash>0,false)
+  fig.at(u,v,PT)
+  if(!deadCinder){
+    if(!cache)cache=ent._dlCache=makeDLCache(max(1024,fig.G.list.n))
+    copyListInto(fig.G.list,cache)
+    cache.gripX=PT[0];cache.gripY=PT[1]
+    sigStore(cache.sig,18)
+    cache.valid=true
+  }
   drawEnemy(r,e,gaoler,rx,ry,.38)
   if(e.act==='dead'&&e.age>30)return
-  fig.at(u,v,PT)
   stampRot(r.batch,WP_CATHEDRAL_SLAB,rx+PT[0],ry+PT[1],ang,e.d,.375,mode)
   stamp(r.batch,GRIP_LARGE,rx+PT[0],ry+PT[1],e.d,.374,mode)
 }
@@ -1524,6 +1790,30 @@ function drawDog(r,e,t,lightDir){
   const y=18-dip
   const hip=-13-stretch*3,shoulder=8+stretch*3
   const rump=y+sin(pose.time*.09+e.home)*.8+2.4*stretch+3*wilt
+  const deadCinder=e.act==='dead'&&e.age>24
+  const ent=e._ent||e
+  const rx=round(e.x),ry=round(e.y-e.offset)
+  let cache=ent._dlCache
+  if(!deadCinder){
+    TMP_SIG[0]=lightDir?round(lightDir[0]*20):-12
+    TMP_SIG[1]=lightDir?round(lightDir[1]*20):-16
+    TMP_SIG[2]=e.d
+    TMP_SIG[3]=round(stretch*10);TMP_SIG[4]=round(dip*2);TMP_SIG[5]=round(neck*2)
+    TMP_SIG[6]=round(air*16);TMP_SIG[7]=round(spring*16);TMP_SIG[8]=round(wilt*16);TMP_SIG[9]=round(bite*16)
+    TMP_SIG[10]=round(tail*2);TMP_SIG[11]=round(pose.drag*2);TMP_SIG[12]=round(rump*2)
+    TMP_SIG[13]=round(pose.head*24);TMP_SIG[14]=round(pose.jaw*4)
+    TMP_SIG[15]=round(pose.x0*2);TMP_SIG[16]=round(pose.y0*2)
+    TMP_SIG[17]=round(pose.x1*2);TMP_SIG[18]=round(pose.y1*2)
+    TMP_SIG[19]=round(pose.x2*2);TMP_SIG[20]=round(pose.y2*2)
+    TMP_SIG[21]=round(pose.x3*2);TMP_SIG[22]=round(pose.y3*2)
+    TMP_SIG[23]=round(sin(pose.time*.15)*2)
+    if(cache&&cache.valid&&sigMatches(cache.sig,24)){
+      drawList(r,cache,fig.colors,hound.alt,rx,ry,.376,e.flash>0,false)
+      return
+    }
+  }else if(cache){
+    cache.valid=false
+  }
   applyLight(fig,lightDir)
   fig.begin({turn:e.d})
 
@@ -1594,7 +1884,13 @@ function drawDog(r,e,t,lightDir){
     paintMask(fig,MASK_HOUND_HEAD,tmap,skullX-1,skullY+1.5,pitch,1,true)
     addBounceRim(fig,[P.hide,P.fur],fig.info.key0[P.hide]+3,3)
   })
-  drawEnemy(r,e,hound,round(e.x),round(e.y-e.offset),.376)
+  if(!deadCinder){
+    if(!cache)cache=ent._dlCache=makeDLCache(max(512,fig.G.list.n))
+    copyListInto(fig.G.list,cache)
+    sigStore(cache.sig,24)
+    cache.valid=true
+  }
+  drawEnemy(r,e,hound,rx,ry,.376)
 }
 
 // 5. BOSS 1 — THE ANTLERED CLERIC ABOMINATION (Monumental Organic Reliquary Beast, ~184px!)
@@ -1641,7 +1937,7 @@ const CLERIC_FIG = (() => {
     skin: P.flesh, steel: P.iron, brass: P.brass, bone: P.bone,
     ember: P.ember, hot: P.whiteHot, eye: P.molten
   })
-  return { fig, alt: makeAltPalettes(fig), tmap }
+  return { fig, alt: makeAltPalettes(fig), tmap, cache: makeSingletonCache() }
 })()
 
 const PT_EYE = new Float64Array(2)
@@ -1654,9 +1950,10 @@ const PROF_CLERIC_BRKU  = [[0, 10.8, 9.5, 0], [0.45, 9.6, 8.4, 1.2], [1, 7.4, 6.
 const PROF_CLERIC_BRKF  = [[0, 8.2, 7.2, 0], [0.35, 8.4, 7.4, -1.0], [1, 5.6, 4.8, 0]]
 
 function drawCleric(r, e, t, lightDir) {
-  const { fig, alt, tmap } = CLERIC_FIG
+  const { fig, alt, tmap, cache } = CLERIC_FIG
   const P = fig.part
   const bp = e.pose
+  const ct = bp ? bp.time : t
   const f = e.age || 0, m = e.act || 'idle', a = e.attack, step = e.stride || 0
   const walk = abs(e.vx || 0) > 0.2
   const kneel = m === 'kneel', swing = m === 'swing', roar = m === 'change', hurt = m === 'hurt'
@@ -1665,12 +1962,12 @@ function drawCleric(r, e, t, lightDir) {
   const howl = bp ? bp.howl : (roar ? sin(f * PI / 78) : 0)
   const lift = walk ? sin(step) : 0
   const flex = prep - cut
-  const sway = sin(t * 0.068)
-  const wind = sin(t * 0.092) * 2.2 + clamp((e.gust || 0) * 0.16, -3, 3)
+  const sway = sin(ct * 0.068)
+  const wind = sin(ct * 0.092) * 2.2 + clamp((e.gust || 0) * 0.16, -3, 3)
 
   const phase2 = e.phase === 2
   const rupture = bp ? bp.rupture : (phase2 ? (roar ? clamp((f - 8) / 24) : 1) : 0)
-  const pulse = 0.5 + 0.5 * sin(t * (phase2 ? 0.17 : 0.085))
+  const pulse = 0.5 + 0.5 * sin(ct * (phase2 ? 0.17 : 0.085))
 
   const rumpU = bp ? bp.rumpU : (-19 - rupture * 2)
   const rumpV = bp ? bp.rumpV : (50 - (kneel ? 22 : 0) + abs(lift) * 3.5)
@@ -1678,7 +1975,40 @@ function drawCleric(r, e, t, lightDir) {
   const chestV = bp ? bp.chestV : (88 + sway * 2.0 + abs(lift) * 3.5 + flex * 12 + howl * 18 - cut * 14 - (kneel ? 36 : 0) + rupture * 2.5)
   const headU = bp ? bp.headU : (chestU + 21 + cut * 6 - howl * 3 + rupture * 3)
   const headV = bp ? bp.headV : (chestV + 13 + howl * 19 + flex * 8 - (kneel ? 10 : 0) + rupture * 3.5)
+  const big = !e.broken, slamming = swing && (a.kind === 'slam' || a.kind === 'tremor'), curl = (slamming ? 1.08 : 1) * flex
+  let wu = bp ? bp.clawU : (20 + cut * 44 + flex * 16)
+  let wv = bp ? bp.clawV : ((big ? 16 : 12) + curl * (slamming ? 96 : 68) + cut * (slamming ? -2 : 18))
+  if (!bp && kneel) { wu = 34; wv = 10 }
+  const farHandU = bp ? (chestU + bp.farU) : (chestU + 28 + cut * 10)
+  const farHandV = bp ? bp.farV : (kneel ? 12 : 24 + flex * 54 + cut * 4)
+  const headPitch = round((bp ? -bp.headPitch : (howl * 0.36 - cut * 0.22 + prep * 0.12 + sway * 0.035 - (kneel ? 0.25 : 0))) * 32) / 32
+  const jawAng = -(bp ? bp.jawOpen : (0.08 + howl * 0.42 + prep * 0.18 + cut * 0.22 + rupture * 0.14))
+  const fBackU = bp ? bp.backX : (-lift * 15 - 13.5)
+  const fFrontU = bp ? bp.frontX : (lift * 15 + 5.5)
+  const fBackV = bp ? bp.backY : ((walk ? max(0, -cos(step) * 8) : 0) + 5)
+  const fFrontV = bp ? bp.frontY : ((walk ? max(0, cos(step) * 8) : 0) + 5)
+  const mTailY = 17 + rupture * 9 + sin(ct * 0.08) * 3.2
+  const vSway = sin(ct * 0.1 + 1.3) * 3.5 + wind * 0.7 + cut * 4.0
 
+  TMP_SIG[0] = lightDir ? round(lightDir[0] * 20) : -12
+  TMP_SIG[1] = lightDir ? round(lightDir[1] * 20) : -16
+  TMP_SIG[2] = e.d
+  TMP_SIG[3] = (phase2 ? 1 : 0) | (big ? 2 : 0)
+  TMP_SIG[4] = round(rupture * 20); TMP_SIG[5] = round(pulse * 4)
+  TMP_SIG[6] = round(rumpU * 2); TMP_SIG[7] = round(rumpV * 2)
+  TMP_SIG[8] = round(chestU * 2); TMP_SIG[9] = round(chestV * 2)
+  TMP_SIG[10] = round(headU * 2); TMP_SIG[11] = round(headV * 2)
+  TMP_SIG[12] = round(wu * 2); TMP_SIG[13] = round(wv * 2)
+  TMP_SIG[14] = round(farHandU * 2); TMP_SIG[15] = round(farHandV * 2)
+  TMP_SIG[16] = round(fBackU * 2); TMP_SIG[17] = round(fFrontU * 2)
+  TMP_SIG[18] = round(fBackV * 2); TMP_SIG[19] = round(fFrontV * 2)
+  TMP_SIG[20] = round(headPitch * 32); TMP_SIG[21] = round(jawAng * 20)
+  TMP_SIG[22] = round(wind * 2); TMP_SIG[23] = round(mTailY * 2); TMP_SIG[24] = round(vSway * 2)
+
+  let coreX, coreY, eyeX, eyeY
+  if (cache.valid && sigMatches(cache.sig, 25)) {
+    coreX = cache.a0; coreY = cache.a1; eyeX = cache.a2; eyeY = cache.a3
+  } else {
   applyLight(fig, lightDir)
   fig.begin({ turn: e.d })
   const shape = poly.bind(null, fig)
@@ -1695,7 +2025,6 @@ function drawCleric(r, e, t, lightDir) {
   // 1. WEIGHTED TATTERED LITURGICAL DRAPERY (real overlapping folds, quiet shadows, curved hem weight!).
   const flare = rupture * 13 + abs(flex) * 4
   const mTailX = rumpU - 40 - flare * 0.55 + wind * 2.3
-  const mTailY = 17 + rupture * 9 + sin(t * 0.08) * 3.2
   // Deep wine-crimson tattered chasuble under-drape.
   clothDrape(fig,
     [[chestU - 14, chestV + 16 + rupture * 3], [rumpU - 14, rumpV + 16 + rupture * 4], [rumpU + 4, rumpV + 4]],
@@ -1743,9 +2072,9 @@ function drawCleric(r, e, t, lightDir) {
   // 2. ANATOMICAL DIGITIGRADE HIND LEGS (curved haunches, knees, hocks, shackle & grounded split hooves!).
   for (const s of [-1, 1]) {
     const far = s < 0, pL = far ? P.legFar : P.hide
-    const hipU = rumpU + s * 9.5, q = s * lift * 15
-    const footU = bp ? (rumpU + (far ? bp.backX : bp.frontX)) : (hipU + q - 4)
-    const footV = bp ? (far ? bp.backY : bp.frontY) : ((walk ? max(0, s * cos(step) * 8) : 0) + 5)
+    const hipU = rumpU + s * 9.5
+    const footU = rumpU + (far ? fBackU : fFrontU)
+    const footV = far ? fBackV : fFrontV
     const kneeU = hipU + 14.5 + (footU - hipU + 4) * 0.45, kneeV = rumpV * 0.67
     const hockU = footU - 7.5, hockV = footV + 16
     limbSegment(fig, hipU, rumpV, kneeU, kneeV, PROF_CLERIC_THIGH, pL, far ? 0 : P.hideLit, far ? 0 : P.sinew)
@@ -1772,8 +2101,6 @@ function drawCleric(r, e, t, lightDir) {
   }
 
   // 3. WITHERED SKELETAL RIGHT ARM (anatomical gnarled bone-arm foil to the immense left claw-arm!).
-  const farHandU = bp ? (chestU + bp.farU) : (chestU + 28 + cut * 10)
-  const farHandV = bp ? bp.farV : (kneel ? 12 : 24 + flex * 54 + cut * 4)
   fig.limb(chestU + 8, chestV - 3, farHandU, farHandV, 33, 31, -1, 4.4, 2.8, 2.0, P.legFar)
   const { ju: fElU, jv: fElV } = fig.joint
   limbSegment(fig, chestU + 8, chestV - 3, fElU, fElV, [[0, 4.8, 4.0, 0], [0.5, 3.4, 2.8, 0.8], [1, 3.0, 2.6, 0]], P.legFar, P.hide)
@@ -1809,7 +2136,7 @@ function drawCleric(r, e, t, lightDir) {
   ], P.sinew, 3)
   // Weighted tattered ecclesiastical chasuble strips hanging below the rib vault.
   for (let j = 0; j < 3; j++) {
-    const sw = sin(t * 0.088 + j * 1.2) * 3.2 + wind * 0.6
+    const sw = sin(ct * 0.088 + j * 1.2) * 3.2 + wind * 0.6
     const sx = chestU - 4 + j * 6.5, sy = chestV - 20
     const slen = 23 + (j === 1 ? 10 : j === 0 ? 4 : 0)
     splineRibbon(fig, [
@@ -1882,7 +2209,7 @@ function drawCleric(r, e, t, lightDir) {
     const clX = cx + 13
     splineRibbon(fig, [[clX - 2, cy + 17, 2.4, 2.0], [clX + 9, cy + 27, 1.6, 1.4]], P.iron, 2)
     line(P.brass, clX - 1, cy + 18, clX + 8, cy + 26, 0.7)
-    const swingC = sin(t * 0.13) * 4.5 + wind * 0.9
+    const swingC = sin(ct * 0.13) * 4.5 + wind * 0.9
     linkChain(cx + 5, cy - 15, cx + 12 + swingC, cy - 33, 2, 6, P.brass)
     splineRibbon(fig, [[cx + 11 + swingC, cy - 32, 3.0, 2.6], [cx + 9 + swingC, cy - 41, 1.8, 1.6]], P.brass, 2)
   }
@@ -1905,8 +2232,6 @@ function drawCleric(r, e, t, lightDir) {
   }
 
   // Articulated skull pitch & dynamic mobile jaw opening!
-  const headPitch = round((bp ? -bp.headPitch : (howl * 0.36 - cut * 0.22 + prep * 0.12 + sway * 0.035 - (kneel ? 0.25 : 0))) * 32) / 32
-  const jawAng = -(bp ? bp.jawOpen : (0.08 + howl * 0.42 + prep * 0.18 + cut * 0.22 + rupture * 0.14))
   const hAx = round(headU - 4), hAy = round(headV + 2)
   const hrx = hAx * cos(headPitch) - hAy * sin(headPitch)
   const hry = hAy * cos(headPitch) + hAx * sin(headPitch)
@@ -1967,7 +2292,6 @@ function drawCleric(r, e, t, lightDir) {
         for (let k = -1; k <= 1; k++) line(P.gold, wx - r, wy + k * 1.8 - 1.2, wx + r, wy + k * 1.8 + 1.2, 0.62)
       }
       // Subtle swaying brass votive censer fragment + narrow crimson liturgical prayer-ribbon!
-      const vSway = sin(t * 0.1 + 1.3) * 3.5 + wind * 0.7 + cut * 4.0
       const vx = ox + 21, vy = oy + 21
       line(P.gold, vx, vy, vx + vSway * 0.55, vy - 11, 0.5)
       splineRibbon(fig, [
@@ -2039,10 +2363,6 @@ function drawCleric(r, e, t, lightDir) {
 
   // 7. IMMENSE ANATOMICAL TORN LEFT CLAW-ARM (curved organic musculature + curved hooked talons!).
   fig.reframe({ rot: 0 })
-  const big = !e.broken, slamming = swing && (a.kind === 'slam' || a.kind === 'tremor'), curl = (slamming ? 1.08 : 1) * flex
-  let wu = bp ? bp.clawU : (20 + cut * 44 + flex * 16)
-  let wv = bp ? bp.clawV : ((big ? 16 : 12) + curl * (slamming ? 96 : 68) + cut * (slamming ? -2 : 18))
-  if (!bp && kneel) { wu = 34; wv = 10 }
   const shLU = chestU - 11, shLV = chestV - 1
   const eu = bp ? (shLU * 0.48 + wu * 0.52 - 18) : (chestU - 28 + curl * 12 + cut * 27)
   const ev = bp ? max(14, shLV * 0.5 + wv * 0.5 + 12) : (chestV * 0.56 + curl * 42)
@@ -2148,15 +2468,23 @@ function drawCleric(r, e, t, lightDir) {
     addBounceRim(fig, [P.hide, P.sinew], fig.info.key0[P.hide] + 3, 3)
   })
 
+  fig.at(cx + 3.5 + rupture * 3.8, cy + 0.5, PT)
+  coreX = PT[0]; coreY = PT[1]
+  eyeX = PT_EYE[0]; eyeY = PT_EYE[1]
+  cache.a0 = coreX; cache.a1 = coreY; cache.a2 = eyeX; cache.a3 = eyeY
+  sigStore(cache.sig, 25)
+  cache.valid = true
+  }
+
   const rx = round(e.x), ry = round(e.y - e.offset)
   drawFig(r, fig, alt, rx, ry, 0.376, e.flash > 0, false)
 
   // Crisp palette-matched emissive accents (real bloom on uncluttered molten furnace heart + sunken skull eye!).
   if (e.flash <= 0) {
     const b = r.batch
-    fig.at(cx + 3.5 + rupture * 3.8, cy + 0.5, PT)
-    const ex = rx + round(PT[0]), ey = ry + round(PT[1])
-    b.style({ z: 0.371, occ: 0, emis: round(100 + rupture * 34 + pulse * 18), outline: null, shade: 'flat' })
+    const ex = rx + round(coreX), ey = ry + round(coreY)
+    STY_CLERIC_CORE.emis = round(100 + rupture * 34 + pulse * 18)
+    b.style(STY_CLERIC_CORE)
     if (rupture < 0.25) {
       b.rect(ex - 1, ey - 5, 2, 3, 0xffb446)
       b.rect(ex, ey - 1, 2, 4, 0xffedd2)
@@ -2176,8 +2504,8 @@ function drawCleric(r, e, t, lightDir) {
         b.rect(sx, sy, u < 0.4 ? 2 : 1, 1, u < 0.3 ? 0xffedd2 : u < 0.7 ? 0xffb446 : 0xd8692a)
       }
     }
-    b.rect(rx + round(PT_EYE[0]), ry + round(PT_EYE[1]), 2, 1, phase2 ? 0xffedd2 : 0xffb446)
-    b.style({ emis: 0 })
+    b.rect(rx + round(eyeX), ry + round(eyeY), 2, 1, phase2 ? 0xffedd2 : 0xffb446)
+    b.style(S_EMIS0)
   }
 }
 
@@ -2226,7 +2554,7 @@ const WOLF_FIG = (() => {
     skin: P.flesh, leather: P.strap, steel: P.iron, brass: P.brass,
     bone: P.stole, ember: P.eye, hot: P.eyeHot
   })
-  return { fig, alt: makeAltPalettes(fig), tmap }
+  return { fig, alt: makeAltPalettes(fig), tmap, cache: makeSingletonCache() }
 })()
 
 const PROF_WOLF_HAUNCH = [[0, 11.4, 9.8, 0], [0.35, 11.0, 9.2, 1.8], [0.75, 7.8, 6.4, 0.8], [1, 6.4, 5.4, 0]]
@@ -2238,9 +2566,10 @@ const PROF_WOLF_FARU   = [[0, 8.4, 7.4, 0], [0.42, 7.8, 6.8, 1.0], [1, 5.6, 5.0,
 const PROF_WOLF_FARF   = [[0, 6.0, 5.4, 0], [0.35, 6.4, 5.6, -0.8], [1, 4.6, 4.0, 0]]
 
 function drawValenBeast(r, e, t, lightDir) {
-  const { fig, alt, tmap } = WOLF_FIG
+  const { fig, alt, tmap, cache } = WOLF_FIG
   const P = fig.part
   const bp = e.pose
+  const ct = bp ? bp.time : t
   const f = e.age || 0, m = e.act || 'idle', a = e.attack, step = e.stride || 0
   const walk = abs(e.vx || 0) > 0.22, kneel = m === 'kneel', swing = m === 'swing', hurt = m === 'hurt'
   const prep = swing ? clamp(f / max(1, a.wind - 3)) ** 1.15 : 0
@@ -2251,15 +2580,52 @@ function drawValenBeast(r, e, t, lightDir) {
   const flurry = swing && a?.kind === 'flurry'
   const lift = walk ? sin(step) : 0
   const flex = prep - cut
-  const sway = sin(t * 0.082)
-  const wind = sin(t * 0.105) * 2.2 + clamp((e.gust || 0) * 0.16, -3, 3)
+  const sway = sin(ct * 0.082)
+  const wind = sin(ct * 0.105) * 2.2 + clamp((e.gust || 0) * 0.16, -3, 3)
 
   const rumpU = bp ? bp.rumpU : (-20 - leap * 6)
   const rumpV = bp ? bp.rumpV : (42 - (kneel ? 18 : 0) + abs(lift) * 3.5 + leap * 5)
   const chestU = bp ? bp.chestU : (14 + cut * 16 - 9 * flex + sway * 1.5 + leap * 8 - (hurt ? 4 : 0))
-  const chestV = bp ? bp.chestV : (73 + sin(t * 0.072) * 2 + abs(lift) * 3.5 + flex * 11 + howl * 18 - cut * 11 - (kneel ? 32 : 0) + leap * 4)
+  const chestV = bp ? bp.chestV : (73 + sin(ct * 0.072) * 2 + abs(lift) * 3.5 + flex * 11 + howl * 18 - cut * 11 - (kneel ? 32 : 0) + leap * 4)
   const headU = bp ? bp.headU : (chestU + 19 + cut * 6 - howl * 3 + leap * 4)
   const headV = bp ? bp.headV : (chestV + 8 + howl * 19 + flex * 7 - (kneel ? 9 : 0) + leap * 2)
+  const tailSway = sin(ct * 0.12 + e.home) * 4.5 + wind * 0.8
+  const swW = sin(ct * 0.1) * 3.8 + wind * 0.7
+  const stSw = sin(ct * 0.115) * 3.2 + wind * 0.8
+  const bFlut = wind * 1.2 + sin(ct * 0.13) * 2.0
+  const headPitch = round((bp ? -bp.headPitch : (howl * 0.38 - cut * 0.18 + prep * 0.14 + sway * 0.04 - (kneel ? 0.25 : 0))) * 32) / 32
+  const jawAng = -(bp ? bp.jawOpen : (0.12 + howl * 0.44 + prep * 0.2 + cut * 0.24 + (flurry ? 0.18 : 0)))
+  let fwU = bp ? bp.farU : (chestU + 25 + cut * 12 + leap * 10)
+  let fwV = bp ? bp.farV : (kneel ? 11 : 21 + flex * 48)
+  if (!bp && flurry) { fwU += sin(f * 0.64) * -20; fwV += 12 + cos(f * 0.64) * 14 }
+  let nwU = bp ? bp.nearU : (chestU + 22 + cut * 28 + flex * 10 + leap * 8)
+  let nwV = bp ? bp.nearV : (kneel ? 11 : 19 + flex * 54 + cut * 12)
+  if (!bp && flurry) { nwU += sin(f * 0.64) * 20; nwV += 12 + cos(f * 0.64) * 14 }
+  const fBackU = bp ? bp.backX : (18 - lift * 15 - leap * 12)
+  const fFrontU = bp ? bp.frontX : (-10 + lift * 15 - leap * 12)
+  const fBackV = bp ? bp.backY : ((walk ? max(0, -cos(step) * 7.5) : 0) + 4.5)
+  const fFrontV = bp ? bp.frontY : ((walk ? max(0, cos(step) * 7.5) : 0) + 4.5)
+
+  TMP_SIG[0] = lightDir ? round(lightDir[0] * 20) : -12
+  TMP_SIG[1] = lightDir ? round(lightDir[1] * 20) : -16
+  TMP_SIG[2] = e.d
+  TMP_SIG[3] = round(grow * 32)
+  TMP_SIG[4] = round(rumpU * 2); TMP_SIG[5] = round(rumpV * 2)
+  TMP_SIG[6] = round(chestU * 2); TMP_SIG[7] = round(chestV * 2)
+  TMP_SIG[8] = round(headU * 2); TMP_SIG[9] = round(headV * 2)
+  TMP_SIG[10] = round(fwU * 2); TMP_SIG[11] = round(fwV * 2)
+  TMP_SIG[12] = round(nwU * 2); TMP_SIG[13] = round(nwV * 2)
+  TMP_SIG[14] = round(fBackU * 2); TMP_SIG[15] = round(fFrontU * 2)
+  TMP_SIG[16] = round(fBackV * 2); TMP_SIG[17] = round(fFrontV * 2)
+  TMP_SIG[18] = round(headPitch * 32); TMP_SIG[19] = round(jawAng * 20)
+  TMP_SIG[20] = round(prep * 10); TMP_SIG[21] = round(cut * 10)
+  TMP_SIG[22] = round(tailSway * 2); TMP_SIG[23] = round(swW * 2)
+  TMP_SIG[24] = round(stSw * 2); TMP_SIG[25] = round(bFlut * 2); TMP_SIG[26] = round(wind * 2)
+
+  if (cache.valid && sigMatches(cache.sig, 27)) {
+    drawFig(r, fig, alt, round(e.x), round(e.y - e.offset), 0.376, e.flash > 0, false)
+    return
+  }
 
   applyLight(fig, lightDir)
   fig.begin({ turn: e.d, sx: grow, sy: grow })
@@ -2268,7 +2634,6 @@ function drawValenBeast(r, e, t, lightDir) {
   const dot = (part, x, y, w, h = w) => fig.ellipse(x, y, w, h, part)
 
   // 1. BUSHY CURVED WOLF TAIL & SHREDDED WEIGHTED CASSOCK STREAMERS!
-  const tailSway = sin(t * 0.12 + e.home) * 4.5 + wind * 0.8
   curvedMuscle(fig, [
     [rumpU - 3, rumpV + 3, 4.8, 4.2],
     [rumpU - 16, rumpV + 10 + tailSway * 0.45, 5.4, 4.4],
@@ -2288,9 +2653,8 @@ function drawValenBeast(r, e, t, lightDir) {
     const far = s < 0
     // Spread far leg clearly forward-of-stance so BOTH digitigrade legs read unmistakably in idle & walk!
     const hipU = rumpU + (far ? 10.5 : -4.5)
-    const q = (far ? -1 : 1) * lift * 15 - leap * 12
-    const footU = bp ? (rumpU + (far ? bp.backX : bp.frontX)) : (hipU + q + (far ? 7.5 : -5.5))
-    const footV = bp ? (far ? bp.backY : bp.frontY) : ((walk ? max(0, (far ? -1 : 1) * cos(step) * 7.5) : 0) + 4.5)
+    const footU = rumpU + (far ? fBackU : fFrontU)
+    const footV = far ? fBackV : fFrontV
     const kneeU = hipU + 14.5 + (footU - hipU) * 0.42, kneeV = rumpV * 0.68
     const hockU = footU - 7.5, hockV = footV + 15.5
     if (far) {
@@ -2335,9 +2699,6 @@ function drawValenBeast(r, e, t, lightDir) {
   }
 
   // 3. THICK MUSCULAR FAR FOREARM & STRONG CLAWED PAW (NO sparse stick forearm!).
-  let fwU = bp ? bp.farU : (chestU + 25 + cut * 12 + leap * 10)
-  let fwV = bp ? bp.farV : (kneel ? 11 : 21 + flex * 48)
-  if (!bp && flurry) { fwU += sin(f * 0.64) * -20; fwV += 12 + cos(f * 0.64) * 14 }
   fig.limb(chestU + 8, chestV - 2, fwU, fwV, 27, 26, -1, 5.5, 4.2, 3.2, P.furFar)
   limbSegment(fig, chestU + 8, chestV - 2, fig.joint.ju, fig.joint.jv, PROF_WOLF_FARU, P.furFar, P.hideFar)
   limbSegment(fig, fig.joint.ju, fig.joint.jv, fig.joint.eu, fig.joint.ev, PROF_WOLF_FARF, P.hideFar)
@@ -2384,7 +2745,6 @@ function drawValenBeast(r, e, t, lightDir) {
   }
 
   // Weighted tattered dark cassock & crimson lining shreds clinging around his gaunt waist.
-  const swW = sin(t * 0.1) * 3.8 + wind * 0.7
   clothDrape(fig,
     [[rumpU - 7, rumpV + 1], [rumpU + 9, rumpV - 2]],
     [[rumpU - 14 + swW, rumpV - 23], [rumpU - 2 + swW * 0.8, rumpV - 15], [rumpU + 9 + swW * 0.5, rumpV - 20]],
@@ -2392,7 +2752,6 @@ function drawValenBeast(r, e, t, lightDir) {
   )
 
   // SIGNATURE VALEN CONTINUITY: WEIGHTED TORN SPLIT IVORY STOLE + BROKEN SUN MEDALLION!
-  const stSw = sin(t * 0.115) * 3.2 + wind * 0.8
   // Front torn half draping organically down his muscular chest beside the medallion!
   splineRibbon(fig, [
     [chestU + 11, chestV + 9, 3.1, 2.8],
@@ -2439,9 +2798,6 @@ function drawValenBeast(r, e, t, lightDir) {
   }
 
   // Curved streaming bloodstained blindfold tails trailing cleanly behind the swept wolf ears!
-  const headPitch = round((bp ? -bp.headPitch : (howl * 0.38 - cut * 0.18 + prep * 0.14 + sway * 0.04 - (kneel ? 0.25 : 0))) * 32) / 32
-  const jawAng = -(bp ? bp.jawOpen : (0.12 + howl * 0.44 + prep * 0.2 + cut * 0.24 + (flurry ? 0.18 : 0)))
-  const bFlut = wind * 1.2 + sin(t * 0.13) * 2.0
   splineRibbon(fig, [
     [headU - 8, headV + 8, 1.9, 1.7],
     [headU - 19, headV + 11 + bFlut * 0.45, 1.6, 1.4],
@@ -2461,9 +2817,6 @@ function drawValenBeast(r, e, t, lightDir) {
   line(P.sinew, hAx + 6, hAy - 0.5, hAx + 5.5, hAy - 3.5 - jawGap * 0.75, 1.5, 0.9)
 
   // 5. MASSIVE CURVED NEAR CLAW-ARM (rich dark wolf-furred musculature, bent pauldron shard, bloodied bandages & strong dark paw!).
-  let nwU = bp ? bp.nearU : (chestU + 22 + cut * 28 + flex * 10 + leap * 8)
-  let nwV = bp ? bp.nearV : (kneel ? 11 : 19 + flex * 54 + cut * 12)
-  if (!bp && flurry) { nwU += sin(f * 0.64) * 20; nwV += 12 + cos(f * 0.64) * 14 }
   fig.limb(chestU - 6, chestV - 1, nwU, nwV, 28, 27, -1, 7.2, 5.2, 4.0, P.fur)
   const { ju: elU, jv: elV, eu: wrU, ev: wrV } = fig.joint
   // Deep charcoal wolf-furred deltoid, bicep & bulging forearm (ZERO flat bright tan pillar!).
@@ -2531,6 +2884,8 @@ function drawValenBeast(r, e, t, lightDir) {
     addBounceRim(fig, [P.fur, P.furFar, P.hide], kFurBounce, 3)
   })
 
+  sigStore(cache.sig, 27)
+  cache.valid = true
   drawFig(r, fig, alt, round(e.x), round(e.y - e.offset), 0.376, e.flash > 0, false)
 }
 
@@ -2566,23 +2921,50 @@ const MALAKOR_FIG = (() => {
       ink:       { ramp: [INK], flat: true },
     }
   })
-  return { fig, alt: makeAltPalettes(fig) }
+  return { fig, alt: makeAltPalettes(fig), cache: makeSingletonCache() }
 })()
 
+const MALAKOR_CENSER = [0, 0]
+
 function drawMalakor(r, e, t, lightDir) {
-  const { fig, alt } = MALAKOR_FIG
+  const { fig, alt, cache } = MALAKOR_FIG
   const P = fig.part
   const bp = e.pose
-  const hover = bp ? bp.hover : 16 + sin(t * 0.065) * 3.5
+  const ct = bp ? bp.time : t
+  const hover = bp ? bp.hover : 16 + sin(ct * 0.065) * 3.5
   const lean = bp ? bp.lean : 2
   const flailU = bp ? bp.flailU : 18, flailV = bp ? bp.flailV : 46
   const staffU = bp ? bp.staffU : -12, staffV = bp ? bp.staffV : 48
   const staffAng = bp ? bp.staffAng : 1.35
   const headPitch = bp ? bp.headPitch : 0
   const wingSpread = bp ? bp.wingSpread : (e.phase === 2 ? 0.85 : 0)
-  const haloSpin = bp ? bp.haloSpin : t * 0.03
+  const haloSpin = bp ? bp.haloSpin : ct * 0.03
   const phase2 = e.phase === 2 || (bp && bp.ascent > 0.25)
-  const wind = sin(t * 0.09) * 2.0 + clamp((e.gust || 0) * 0.14, -2.5, 2.5)
+  const wind = sin(ct * 0.09) * 2.0 + clamp((e.gust || 0) * 0.14, -2.5, 2.5)
+  const sway = sin(ct * 0.085) * 3.5 + wind
+  const cenSwing = sin(ct * 0.14) * 8 + (e.act === 'swing' ? 16 : 0)
+
+  TMP_SIG[0] = lightDir ? round(lightDir[0] * 20) : -12
+  TMP_SIG[1] = lightDir ? round(lightDir[1] * 20) : -16
+  TMP_SIG[2] = e.d
+  TMP_SIG[3] = (phase2 ? 1 : 0) | (e.act === 'swing' ? 2 : 0)
+  TMP_SIG[4] = round(hover * 2); TMP_SIG[5] = round(lean * 2)
+  TMP_SIG[6] = round(flailU * 2); TMP_SIG[7] = round(flailV * 2)
+  TMP_SIG[8] = round(staffU * 2); TMP_SIG[9] = round(staffV * 2)
+  TMP_SIG[10] = round(staffAng * 20); TMP_SIG[11] = round(headPitch * 32)
+  TMP_SIG[12] = round(wingSpread * 20); TMP_SIG[13] = round(haloSpin * 16)
+  TMP_SIG[14] = round(wind * 2); TMP_SIG[15] = round(sway * 2); TMP_SIG[16] = round(cenSwing * 2)
+  TMP_SIG[17] = wingSpread > 0.05 ? round(sin(ct * 0.11) * 4) : 0
+  TMP_SIG[18] = wingSpread > 0.05 ? round(cos(ct * 0.11) * 4) : 0
+
+  const rx = round(e.x), ry = round(e.y - e.offset)
+  if (cache.valid && sigMatches(cache.sig, 19)) {
+    MALAKOR_CENSER[0] = rx + cache.a0
+    MALAKOR_CENSER[1] = ry + cache.a1
+    e.censer = MALAKOR_CENSER
+    drawFig(r, fig, alt, rx, ry, 0.376, e.flash > 0, false)
+    return
+  }
 
   const hipV = hover + 28
   const shV = hover + 58
@@ -2605,8 +2987,8 @@ function drawMalakor(r, e, t, lightDir) {
       const pCloth = far ? P.robeFar : P.crimson
       const pTrim = far ? P.brass : P.gold
       const wx0 = shU + side * 6, wy0 = shV - 2
-      const wx1 = wx0 + side * (28 * ws), wy1 = wy0 + 26 * ws + sin(t * 0.11 + side) * 4
-      const wx2 = wx1 + side * (36 * ws), wy2 = wy1 + 14 * ws + cos(t * 0.11) * 5
+      const wx1 = wx0 + side * (28 * ws), wy1 = wy0 + 26 * ws + sin(ct * 0.11 + side) * 4
+      const wx2 = wx1 + side * (36 * ws), wy2 = wy1 + 14 * ws + cos(ct * 0.11) * 5
       // Sweeping skeletal wing spine
       curvedMuscle(fig, [
         [wx0, wy0, 3.2, 2.8],
@@ -2618,7 +3000,7 @@ function drawMalakor(r, e, t, lightDir) {
         const q = (i + 1) / 4
         const px = wx0 + (wx2 - wx0) * q, py = wy0 + (wy2 - wy0) * q
         const drop = (24 + i * 7) * ws
-        const flut = sin(t * 0.12 + i * 1.4) * 3.5 + wind * 0.8
+        const flut = sin(ct * 0.12 + i * 1.4) * 3.5 + wind * 0.8
         clothDrape(fig,
           [[px - 3, py], [px + 3, py]],
           [[px - 5 + flut, py - drop], [px + 2 + flut * 0.8, py - drop * 0.82]],
@@ -2657,7 +3039,6 @@ function drawMalakor(r, e, t, lightDir) {
   dot(phase2 ? P.ember : P.tear, tipX - ca * 2, tipY - sa * 2, 2.2)
 
   // 4. WEIGHTED BAROQUE LITURGICAL ROBES, CRIMSON CHASUBLE & SPLIT IVORY STOLE (floating ragged hem!)
-  const sway = sin(t * 0.085) * 3.5 + wind
   const hemY = max(2, hover - 4)
   clothDrape(fig,
     [[shU - 12, shV + 1], [hip - 9, hipV + 2], [hip + 11, hipV + 2]],
@@ -2742,7 +3123,6 @@ function drawMalakor(r, e, t, lightDir) {
   )
   dot(P.plate, grU, grV, 2.3)
   // Multi-link iron chain & heavy ornate brass blazing thurible swinging from the fist!
-  const cenSwing = sin(t * 0.14) * 8 + (e.act === 'swing' ? 16 : 0)
   const cenU = grU + 10 + cenSwing * 0.75, cenV = grV - 18 + abs(cenSwing) * 0.35
   for (let i = 0; i <= 5; i++) {
     const q = i / 5, cx = grU + (cenU - grU) * q, cy = grV + (cenV - grV) * q - sin(q * PI) * 3
@@ -2765,8 +3145,13 @@ function drawMalakor(r, e, t, lightDir) {
 
   // Export live world position of the swinging blazing censer for dynamic firelight & smoke in stage.js
   fig.at(cenU, cenV + 2, PT)
-  e.censer = [round(e.x) + PT[0], round(e.y - e.offset) + PT[1]]
-  drawFig(r, fig, alt, round(e.x), round(e.y - e.offset), 0.376, e.flash > 0, false)
+  cache.a0 = PT[0]; cache.a1 = PT[1]
+  sigStore(cache.sig, 19)
+  cache.valid = true
+  MALAKOR_CENSER[0] = rx + PT[0]
+  MALAKOR_CENSER[1] = ry + PT[1]
+  e.censer = MALAKOR_CENSER
+  drawFig(r, fig, alt, rx, ry, 0.376, e.flash > 0, false)
 }
 
 export function human(r, e, t, portrait = false, ghost = false, lightDir = null) {

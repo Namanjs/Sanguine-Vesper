@@ -69,7 +69,13 @@ void main() {
   const float PAD = 1.5;
   if (type == T_RECT) {
     g0 -= u_origin.xyxy;
-    pos = mix(g0.xy - 0.5, g0.zw + 0.5, c);
+    vec2 b0 = ceil(g0.xy - 0.5);
+    vec2 b1 = ceil(g0.zw - 0.5);
+    if (b0.x >= b1.x || b0.y >= b1.y) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      return;
+    }
+    pos = mix(b0, b1, c);
   } else if (type == T_RECT_ROT || type == T_ELLIPSE) {
     g0.xy -= u_origin;
     vec2 ax = g1.xy, ay = vec2(-g1.y, g1.x);
@@ -101,7 +107,8 @@ void main() {
   v_outline = a_outline.rgb;
   v_mat = a_outline.a > 0.99 ? 0.0 : a_outline.a;   // 255 = an outline without a material
   v_param = a_param;
-  gl_Position = vec4(pos / u_bufSize * 2.0 - 1.0, 0.0, 1.0);
+  float zndc = max((float(a_style.x) / 255.0) * 2.0 - 1.0 - 1e-6, -1.0);
+  gl_Position = vec4(pos / u_bufSize * 2.0 - 1.0, zndc, 1.0);
 }
 `;
 
@@ -168,12 +175,19 @@ float capsuleD(vec2 p) {
 float ellipseF(vec2 q, vec2 r) { vec2 k = q / r; return dot(k, k); }
 
 void main() {
-  vec2 p = gl_FragCoord.xy;       // buffer px centre (y down)
-  vec2 pb = p + BIAS;
   int flags = v_style.z;
   int type = flags & 15;
   int shade = (flags >> 4) & 3;
   bool wantOutline = (flags & 64) != 0;
+  if (type == T_RECT && shade == 0 && !wantOutline) {
+    o_albedo = v_color;
+    o_aux = vec4(float(v_style.x) / 255.0, float(v_style.y) / 255.0, 128.0 / 255.0, 128.0 / 255.0);
+    o_mat = vec4(v_mat, 0.0, 0.0, 0.0);
+    return;
+  }
+
+  vec2 p = gl_FragCoord.xy;       // buffer px centre (y down)
+  vec2 pb = p + BIAS;
   bool assist = (flags & 128) != 0;
   int flags1 = v_style.w;
 
@@ -281,6 +295,5 @@ void main() {
   o_albedo = vec4(col, v_color.a);
   o_aux = vec4(z, emis / 255.0, (nrm * 127.0 + 128.0) / 255.0);
   o_mat = vec4(v_mat, 0.0, 0.0, 0.0);
-  gl_FragDepth = z;
 }
 `;

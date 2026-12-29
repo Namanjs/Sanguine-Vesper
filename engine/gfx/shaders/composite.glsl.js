@@ -209,6 +209,7 @@ uniform sampler2D u_giTex;
 uniform sampler2D u_giDir;
 uniform sampler2D u_shaftsTex;
 uniform sampler2D u_scene;  // a = play-plane occluder (point-light visibility)
+uniform sampler2D u_occ8;   // 8x8 coarse tile occluder: r = any solid, g = all solid
 uniform vec2 u_invBuf;
 uniform vec2 u_camera;      // integer world px of buffer pixel (1,1)
 uniform float u_time;
@@ -242,7 +243,7 @@ uniform vec4 u_misc;        // x = share of the shaft haze added over SKY px (en
 uniform int u_ptCount;
 uniform vec4 u_ptPos[MAX_POINTS];    // xy = buffer px, z = falloff length (px; < 0: a soft light, no core), w = cutoff (px)
 uniform vec4 u_ptCol[MAX_POINTS];    // rgb = colour × intensity (× lights.tint), a = kind: > 0 point / glow, < 0 spark, 0 pool
-uniform vec4 u_ptExt[MAX_POINTS];    // x = aspect (pool height / width), y = 1 soft (flat-topped bell, no core), zw unused
+uniform vec4 u_ptExt[MAX_POINTS];    // x = 1 / aspect (width / height), y = 1 soft (flat-topped bell, no core), z = effCut^2, w = 1 / falloff
 uniform vec3 u_ptT;         // falloff thresholds on u, descending
 uniform vec3 u_ptV;         // value of each step × lights.k
 uniform vec4 u_ptOpt;       // x shadowMin (least share passing other solids), y soakOwn px, z soakOther px, w free px
@@ -354,17 +355,63 @@ vec3 shaftLight(vec2 uv, vec2 llp, vec4 band, out float amt) {
 }
 
 // Transmittance of the play-plane solids between this pixel and a light (see the header).
-float pointVis(vec2 p, vec2 lp, float dist, bool solid) {
+float pointVis(vec2 p, vec2 lp, float dist, bool solid, ivec2 hi, float maxNegLog, bool exactCut) {
   float n = clamp(ceil(dist / u_ptN.y), 1.0, float(PT_TAPS));
+  int ni = int(n);
   vec2 dv = (lp - p) / n;
   float s = dist / n, own = 0.0, other = 0.0;
   bool inOwn = solid;
-  ivec2 hi = textureSize(u_scene, 0) - 1;
-  for (int i = 0; i < PT_TAPS; i++) {
-    if (float(i) >= n - 0.5) break;
-    float c = texelFetch(u_scene, clamp(ivec2(p + dv * (float(i) + 0.75)), ivec2(0), hi), 0).a;
-    if (inOwn) { if (c >= 0.5) own += s; else inOwn = false; }
-    else if (c >= 0.5) { other += s; if (other > u_ptOpt.w + 4.0 * u_ptOpt.z) return exp(-own / u_ptOpt.y) * u_ptOpt.x; }
+  bool hardCut = exactCut && u_ptOpt.x < 1e-4;
+  float maxOwn = exactCut ? u_ptOpt.y * maxNegLog : 1e9;
+  float defaultOtherCut = u_ptOpt.w + 4.0 * u_ptOpt.z;
+  float otherCut = hardCut ? min(defaultOtherCut, u_ptOpt.w + u_ptOpt.z * maxNegLog) : defaultOtherCut;
+  vec2 cur = p + dv * 0.75;
+  vec2 invDv = vec2(abs(dv.x) > 1e-5 ? 1.0 / dv.x : 0.0, abs(dv.y) > 1e-5 ? 1.0 / dv.y : 0.0);
+  int i = 0;
+  for (int iter = 0; iter < PT_TAPS; iter++) {
+    if (i >= ni) break;
+    if (cur.x >= 0.0 && cur.y >= 0.0 && cur.x <= float(hi.x) && cur.y <= float(hi.y)) {
+      ivec2 ti = ivec2(cur) >> 3;
+      vec2 t8 = texelFetch(u_occ8, ti, 0).rg;
+      if (t8.r < 0.5 || t8.g > 0.5) {
+        vec2 b0 = vec2(ti << 3);
+        float tx = invDv.x > 0.0 ? (b0.x + 8.0 - cur.x) * invDv.x : invDv.x < 0.0 ? (b0.x - cur.x) * invDv.x : 1e9;
+        float ty = invDv.y > 0.0 ? (b0.y + 8.0 - cur.y) * invDv.y : invDv.y < 0.0 ? (b0.y - cur.y) * invDv.y : 1e9;
+        int skip = min(ni - i, max(1, int(floor(min(tx, ty) - 1e-4))));
+        if (t8.r < 0.5) {
+          if (inOwn) {
+            inOwn = false;
+            if (hardCut) otherCut = min(defaultOtherCut, u_ptOpt.w + u_ptOpt.z * max(maxNegLog - own / u_ptOpt.y, 0.0));
+          }
+        } else {
+          if (inOwn) {
+            own += s * float(skip);
+            if (own > maxOwn) return 0.0;
+          } else {
+            other += s * float(skip);
+            if (other > otherCut) return hardCut ? 0.0 : exp(-own / u_ptOpt.y) * u_ptOpt.x;
+          }
+        }
+        i += skip;
+        cur += dv * float(skip);
+        continue;
+      }
+    }
+    float c = texelFetch(u_scene, clamp(ivec2(cur), ivec2(0), hi), 0).a;
+    if (inOwn) {
+      if (c >= 0.5) {
+        own += s;
+        if (own > maxOwn) return 0.0;
+      } else {
+        inOwn = false;
+        if (hardCut) otherCut = min(defaultOtherCut, u_ptOpt.w + u_ptOpt.z * max(maxNegLog - own / u_ptOpt.y, 0.0));
+      }
+    } else if (c >= 0.5) {
+      other += s;
+      if (other > otherCut) return hardCut ? 0.0 : exp(-own / u_ptOpt.y) * u_ptOpt.x;
+    }
+    i++;
+    cur += dv;
   }
   return exp(-own / u_ptOpt.y) * max(exp(-max(other - u_ptOpt.w, 0.0) / u_ptOpt.z), u_ptOpt.x);
 }
@@ -383,45 +430,63 @@ float pointValue(float u) {
 
 // Surface light of all analytic lights (rgb). carrier: the pixel belongs to the HERO band (a spark barely lights the one
 // who carries it).
-vec3 pointLight(vec2 p, vec2 n, bool solid, bool carrier) {
+vec3 pointLight(vec2 p, vec2 n, bool solid, bool carrier, vec2 world) {
   vec3 sum = vec3(0.0);
   float uMin = u_ptQ.x < -0.5 ? u_ptT.z : u_ptT.z * u_ptQ.y;
+  ivec2 hi = textureSize(u_scene, 0) - 1;
+  bool hasN = dot(n, n) > 0.001;
+  bool wantWob = u_ptW.x > 0.0 || u_ptW.y > 0.0 || u_poolQ.z > 0.0;
+  bool wobReady = false;
+  float invNegLogTz = 0.0, invSoftH2 = 0.0;
+  bool softInit = false;
   for (int i = 0; i < MAX_POINTS; i++) {
     if (i >= u_ptCount) break;
     vec4 lp = u_ptPos[i], ex = u_ptExt[i];
     vec2 d = lp.xy - p;
-    float dist = length(d);
-    float de = length(vec2(d.x, d.y / ex.x));              // distance in the pool's own shape (aspect = height / width)
-    if (de >= lp.w) continue;
+    vec2 deV = vec2(d.x, d.y * ex.x);                      // distance in the pool's own shape (ex.x = 1 / aspect)
+    float de2 = dot(deV, deV);
+    if (de2 >= ex.z) continue;                             // ex.z = effective squared cutoff
+    float de = sqrt(de2);
     vec4 col = u_ptCol[i];
     float u;
     if (ex.y > 0.5) {
-      // soft: NO CORE — the light of a lamp that stands a little IN FRONT of the surface (height h): flat on top,
-      // peaks at the SECOND step, a long gentle tail, u' = T.y · (1 + (s / h)²)^−1.5 with s = d / D, D = −ln(T.z) ·
-      // falloff (where the plain falloff reaches the third step) and h chosen so u' = T.z at s = 1. The light's own
-      // position is no brighter than the plateau round it: a light can stand ON a wall or land on a floor
-      float s = de / (-log(u_ptT.z) * lp.z);
-      float h2 = 1.0 / (pow(u_ptT.z / u_ptT.y, -2.0 / 3.0) - 1.0);
-      u = u_ptT.y * pow(1.0 + s * s / h2, -1.5);
-    } else u = exp(-de / lp.z);
+      if (!softInit) {
+        invNegLogTz = 1.0 / (-log(u_ptT.z));
+        invSoftH2 = pow(u_ptT.z / u_ptT.y, -2.0 / 3.0) - 1.0;
+        softInit = true;
+      }
+      float s = de * ex.w * invNegLogTz;
+      u = u_ptT.y * pow(1.0 + s * s * invSoftH2, -1.5);
+    } else u = exp(-de * ex.w);
     if (u < uMin) continue;
+    float dist = ex.x == 1.0 ? de : length(d);
     // form: point lights and sparks with lights.normal; pools with their own strength (rims that face the light are lit)
     float nk = col.a == 0.0 && u_ptW.z >= 0.0 ? u_ptW.z : u_ptN.x;
     float nr = max(0.5, min(nk, 0.75));
-    float nn = dot(n, n) > 0.001 && dist > 1.0 ? clamp(1.0 + nk * dot(n, d / dist), 1.0 - nr, 1.0 + nr) : 1.0;
+    float nn = hasN && dist > 1.0 ? clamp(1.0 + nk * dot(n, d / dist), 1.0 - nr, 1.0 + nr) : 1.0;
     u *= nn;
     if (u < uMin) continue;
-    float vis = pointVis(p, lp.xy, dist, solid);
-    if (u_misc.y > 0.0 && col.a > 0.0) {
+    bool penum = u_misc.y > 0.0 && col.a > 0.0;
+    bool exactCut = g_gloss <= 0.0 && !penum;
+    float maxNegLog = exactCut ? log(u / uMin) : 1e9;
+    float vis = pointVis(p, lp.xy, dist, solid, hi, maxNegLog, exactCut);
+    if (penum) {
       // penumbra: two more rays to the light's edges (± penumbra × distance, across the ray): the shadow of a solid
       // gets a half-tone band that widens with its distance from the receiver instead of a stepped hard wedge
       vec2 pr = vec2(-d.y, d.x) * u_misc.y;
-      vis = (vis + pointVis(p, lp.xy + pr, length(d + pr), solid) + pointVis(p, lp.xy - pr, length(d - pr), solid)) * (1.0 / 3.0);
+      vis = (vis + pointVis(p, lp.xy + pr, length(d + pr), solid, hi, 1e9, false) + pointVis(p, lp.xy - pr, length(d - pr), solid, hi, 1e9, false)) * (1.0 / 3.0);
     }
     u *= vis;
     // gloss: the lamp's own colour where the surface mirrors it toward the viewer (never a spark on its carrier)
     if (g_gloss > 0.0 && !(col.a < 0.0 && carrier)) g_spec += col.rgb * (vis * glossLevel(n, vec3(d, max(abs(lp.z), 1.0))) * (col.a == 0.0 ? g_poolK : 1.0));
+    if (u < uMin) continue;
     float v = pointValue(u);
+    if (v <= 0.0) continue;
+    if (wantWob && !wobReady) {
+      vec2 wq = world * u_ptW.w;
+      g_wob = 0.62 * vnoise(wq) + 0.38 * vnoise(wq * 2.3 + 31.7) - 0.5;
+      wobReady = true;
+    }
     if (col.a < 0.0 && carrier) v *= u_ptQ.z;
     if (col.a > 0.0) {
       // a point light: the smooth falloff is dithered in WORLD space — where the palette would draw a closed contour
@@ -497,8 +562,8 @@ bool rimBeyond(ivec2 q) { return q.x < u_rimExt.x || q.y < u_rimExt.y || q.x > u
 #define RIM_T 24
 // is buffer px q OPEN to a rim receiver: a background layer or the sky (fgAll: anything behind the foreground)?
 bool rimOpen(ivec2 q, ivec2 hi, bool fgAll, out vec4 na) {
+  if (rimBeyond(q)) { na = vec4(0.0); return false; }       // past the end of the world: not an edge
   na = texelFetch(u_aux, clamp(q, ivec2(0), hi), 0);
-  if (rimBeyond(q)) return false;                           // past the end of the world: not an edge
   float nzb = floor(na.r * 255.0 + 0.5), nz = nzb / 255.0;
   return nzb > 0.5 && (fgAll ? nz >= PLAY_Z_MIN : nz > Z_BEHIND);
 }
@@ -608,9 +673,12 @@ void main() {
   vec2 hv = homeView(lp, u_clsPar[cls], u_camRange, homeCam);
   // frozen light: read in the pixel's own layer (rigid on every layer), or — overlay mode — in one layer's
   // space for every pixel
-  int lc = u_frzCls >= 0 ? u_frzCls : cls;
-  float shAmt;
-  vec3 shafts = shaftLight(uv, vec2(px + u_clsScroll[lc]), u_frzBand[lc], shAmt);
+  float shAmt = 0.0;
+  vec3 shafts = vec3(0.0);
+  if (u_shaft.z > 0.0 || u_far.x > 0.0) {
+    int lc = u_frzCls >= 0 ? u_frzCls : cls;
+    shafts = shaftLight(uv, vec2(px + u_clsScroll[lc]), u_frzBand[lc], shAmt);
+  }
   bool rigid = u_giFar.a > 0.5;
 
   if (zb > 254.5) {                                         // sky: unlit backdrop + air light
@@ -742,13 +810,9 @@ void main() {
   // ---- analytic point lights: surface term on the play plane and the foreground (never behind it: it would slide)
   vec3 ptL = vec3(0.0);
   if (u_ptCount > 0 && !behind) {
-    if (u_ptW.x > 0.0 || u_ptW.y > 0.0) {
-      vec2 wq = world * u_ptW.w;
-      g_wob = 0.62 * vnoise(wq) + 0.38 * vnoise(wq * 2.3 + 31.7) - 0.5;
-    }
     bool solid = z >= PLAY_Z_MIN - 0.004 && alb.a >= 0.5;
     g_gloss = mrow.y;
-    ptL = pointLight(gl_FragCoord.xy, n, solid, actor && zb < ZB_HERO_MAX) * (fgW * aoKey);
+    ptL = pointLight(gl_FragCoord.xy, n, solid, actor && zb < ZB_HERO_MAX, world) * (fgW * aoKey);
     g_spec *= fgW * aoKey;
   }
   // receive: the share of the key, the bounce and the lamps a material takes on top of its fill

@@ -17,10 +17,39 @@
 //     boil once palette-snapped).
 //   * arrival: a 'point' light new to the view (just switched on) reaches full strength over env.lights.arrive ticks.
 
-import { createProgram, createTarget, createTexture, hdrFormat, FULLSCREEN_VS } from '../gl.js';
+import { createProgram, createTarget, createTexture, drawFullscreen, hdrFormat, FULLSCREEN_VS } from '../gl.js';
 import { COMPOSITE_FS, MAX_POINTS, MAX_AREAS } from '../shaders/composite.glsl.js';
 import { MAX_CLS } from './gbuffer.js';
 import { MAT_MAX, materialBytes, materialVersion } from '../material.js';
+
+const OCC4_FS = /* glsl */`#version 300 es
+precision highp float; precision highp int; precision highp sampler2D;
+uniform sampler2D u_scene;
+out vec4 o;
+void main() {
+  ivec2 hi = textureSize(u_scene, 0) - 1;
+  ivec2 base = ivec2(gl_FragCoord.xy) * 4;
+  float anyS = 0.0, allS = 1.0;
+  for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) {
+    float s = texelFetch(u_scene, min(base + ivec2(i, j), hi), 0).a >= 0.5 ? 1.0 : 0.0;
+    anyS = max(anyS, s); allS = min(allS, s);
+  }
+  o = vec4(anyS, allS, 0.0, 1.0);
+}`;
+const OCC8_FS = /* glsl */`#version 300 es
+precision highp float; precision highp int; precision highp sampler2D;
+uniform sampler2D u_occ4;
+out vec4 o;
+void main() {
+  ivec2 hi = textureSize(u_occ4, 0) - 1;
+  ivec2 base = ivec2(gl_FragCoord.xy) * 2;
+  float anyS = 0.0, allS = 1.0;
+  for (int j = 0; j < 2; j++) for (int i = 0; i < 2; i++) {
+    vec2 t = texelFetch(u_occ4, min(base + ivec2(i, j), hi), 0).rg;
+    anyS = max(anyS, t.r); allS = min(allS, t.g);
+  }
+  o = vec4(anyS, allS, 0.0, 1.0);
+}`;
 
 export const COMPOSITE_MODE = Object.freeze({ normal: 0, fog: 1, light: 2, haze: 3 });
 
@@ -66,6 +95,16 @@ export function createCompositePass(gl, caps, size) {
   gl.uniform1i(L.u_darkMap, 7);
   gl.uniform1i(L.u_mat, 8);
   gl.uniform1i(L.u_matTab, 9);
+  gl.uniform1i(L.u_occ8, 10);
+  // 8x8 coarse tile occluder pyramid (r = any solid, g = all solid) for fast pointVis empty/solid tile skipping
+  const RG8 = { internalFormat: gl.RG8, format: gl.RG, type: gl.UNSIGNED_BYTE };
+  const occ4T = createTarget(gl, { width: Math.ceil(W / 4), height: Math.ceil(H / 4), attachments: [RG8] });
+  const occ8T = createTarget(gl, { width: Math.ceil(W / 8), height: Math.ceil(H / 8), attachments: [RG8] });
+  const pOcc4 = createProgram(gl, FULLSCREEN_VS, OCC4_FS, 'composite.occ4');
+  gl.useProgram(pOcc4.program); gl.uniform1i(pOcc4.loc.u_scene, 0);
+  const pOcc8 = createProgram(gl, FULLSCREEN_VS, OCC8_FS, 'composite.occ8');
+  gl.useProgram(pOcc8.program); gl.uniform1i(pOcc8.loc.u_occ4, 0);
+  gl.useProgram(prog.program);
   // the material table (gfx/material.js) as a MAT_MAX × 2 texture, re-uploaded when a row is added
   const matBytes = new Uint8Array(MAT_MAX * 8), matK = new Float32Array(4), unlitU = new Float32Array(4);
   const matTab = createTexture(gl, { width: MAT_MAX, height: 2, data: materialBytes(matBytes) });
@@ -260,10 +299,25 @@ export function createCompositePass(gl, caps, size) {
       // (a POOL keeps its light's own colour unless env.lights.pool.own is false)
       const o = nc * 4;
       const lc = E.ptColor[3] > 0.5 && (l.kind === 1 || l.kind === 2 || (l.kind !== 3 && !(pool[3] > 0.5))) ? E.ptColor : l.color;
-      cPos[o] = l.x; cPos[o + 1] = l.y; cPos[o + 2] = Math.max(1, rad * fall); cPos[o + 3] = reach;
-      // shape: aspect (height / width of the pool) and soft (a flat-topped bell, no core)
+      const fallLen = Math.max(1, rad * fall);
+      cPos[o] = l.x; cPos[o + 1] = l.y; cPos[o + 2] = fallLen; cPos[o + 3] = reach;
+      // shape: invAspect (width / height), soft (a flat-topped bell, no core), effCut^2, 1 / fallLen
       const asp = /** @type {any} */ (l).aspect;
-      cExt[o] = asp > 0 ? asp : 1; cExt[o + 1] = /** @type {any} */ (l).soft ? 1 : 0; cExt[o + 2] = 0; cExt[o + 3] = 0;
+      const isSoft = /** @type {any} */ (l).soft ? 1 : 0;
+      const uMin = E.ptQ[0] < -0.5 ? E.ptT[2] : E.ptT[2] * E.ptQ[1];
+      let effCut = reach;
+      if (uMin > 1e-6) {
+        if (isSoft) {
+          const D = -Math.log(Math.max(E.ptT[2], 1e-6)) * fallLen;
+          const h2 = 1 / (Math.pow(E.ptT[2] / Math.max(E.ptT[1], 1e-6), -2 / 3) - 1);
+          const ratio = E.ptT[1] / uMin;
+          const maxDe = ratio > 1 ? D * Math.sqrt(h2 * (Math.pow(ratio, 2 / 3) - 1)) : 0;
+          effCut = Math.min(reach, maxDe * 1.001);
+        } else {
+          effCut = Math.min(reach, -Math.log(uMin) * fallLen * 1.001);
+        }
+      }
+      cExt[o] = asp > 0 ? 1 / asp : 1; cExt[o + 1] = isSoft; cExt[o + 2] = effCut * effCut; cExt[o + 3] = 1 / fallLen;
       cCol[o] = lc[0] * gain * tint[0]; cCol[o + 1] = lc[1] * gain * tint[1];
       cCol[o + 2] = lc[2] * gain * tint[2]; cCol[o + 3] = mark;
       nc++;
@@ -333,10 +387,20 @@ export function createCompositePass(gl, caps, size) {
      * @param {import('../gl.js').Target} [out] defaults to the hdr target
      */
     render(t, E, mode = 0, out = target) {
-      out.bind();
       gl.disable(gl.BLEND);
-      gl.useProgram(prog.program);
       const nPts = gatherPoints(E);
+      if (nPts > 0) {
+        occ4T.bind();
+        gl.useProgram(pOcc4.program);
+        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, E.ctx.scene);
+        drawFullscreen(gl);
+        occ8T.bind();
+        gl.useProgram(pOcc8.program);
+        gl.bindTexture(gl.TEXTURE_2D, occ4T.tex[0]);
+        drawFullscreen(gl);
+      }
+      out.bind();
+      gl.useProgram(prog.program);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t.gAlbedo);
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, t.gAux);
       gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, t.sun);
@@ -344,6 +408,7 @@ export function createCompositePass(gl, caps, size) {
       gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, t.shafts);
       gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, t.giDir || t.gi);
       gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, nPts > 0 ? E.ctx.scene : t.gAlbedo);
+      gl.activeTexture(gl.TEXTURE10); gl.bindTexture(gl.TEXTURE_2D, occ8T.tex[0]);
       // darkness map: on → the shader dims the play plane per pixel from the un-dimmed colours
       const mapOn = E.darkU[3] > 0.5 && syncDarkMap(E);
       gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, mapOn && darkTex ? darkTex : noDark);
@@ -497,6 +562,10 @@ export function createCompositePass(gl, caps, size) {
     dispose() {
       target.dispose();
       scratch.dispose();
+      occ4T.dispose();
+      occ8T.dispose();
+      gl.deleteProgram(pOcc4.program);
+      gl.deleteProgram(pOcc8.program);
       if (darkTex) gl.deleteTexture(darkTex);
       gl.deleteTexture(noDark);
       gl.deleteTexture(matTab);

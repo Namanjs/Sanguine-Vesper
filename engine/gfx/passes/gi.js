@@ -109,11 +109,11 @@ export const GI_TIERS = {
   // final pass would be as dear as 'high').
   // `sub` = the definition the half-resolution instance uses as its 'high'.
   // (its cells are 2 px, so `moveAt: 2` cells is 4 px of camera travel per frame)
-  med: { half: true, guard: false, sub: { s0: 1, L0: 1, n: 5, wide: false, fix: 'bilinear', overlap: 1.5, per: [1, 1, 2, 4, 4], ph: [0, 0, 1, 0, 2], perMove: [1, 1, 1, 2, 2], phMove: [0, 0, 0, 0, 1], moveAt: 2, maxSteps: [5, 10, 16, 20, 28], minStep: [1, 1, 1.25, 1.5, 1.75] } },
+  med: { half: true, guard: false, sub: { s0: 1, L0: 1, n: 5, wide: false, fix: 'bilinear<3', reach: 31, overlap: 1.5, per: [1, 1, 2, 4, 4], ph: [0, 0, 1, 0, 2], perMove: [1, 1, 1, 2, 2], phMove: [0, 0, 0, 0, 1], moveAt: 2, maxSteps: [5, 10, 16, 20, 28], minStep: [1, 1, 1.25, 1.5, 1.75] } },
 };
 const PAD = 32;   // cascade 0 is padded by 32 px so 5 levels of its mip chain stay aligned to the world
-const JFA_STEPS = [1, 32, 16, 8, 4, 2, 1];
-const JFA_STEPS_31 = [1, 16, 8, 4, 2, 1];
+const JFA_STEPS = [32, 16, 8, 4, 2, 1];
+const JFA_STEPS_31 = [16, 8, 4, 2, 1];
 const JFA_STEPS_LOW = [1, 8, 4, 2, 1];
 /** full frames rendered after ctx.sceneStatic turns true before the output is frozen (bounce converges) */
 export const STATIC_SETTLE = 12;
@@ -645,7 +645,7 @@ export function createGIPass(gl, caps, size, opts = {}) {
     if (!stat && !skip.field) {
       if (tm) tm.begin('gi.field');
       S.jfa[0].bind();
-      pSeed.use();
+      use(pSeed);
       drawFullscreen(gl);
       const seeds = flood(S.jfa, SW, SH, tier.jfa);
       S.field.bind();

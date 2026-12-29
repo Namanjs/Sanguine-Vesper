@@ -226,7 +226,8 @@ export function createFigure(o) {
   /** @type {number[]} */ const colors = [0, o.outline];
   const key0 = new Uint8Array(MAXP), nSteps = new Uint8Array(MAXP), base = new Uint8Array(MAXP), dim = new Uint8Array(MAXP);
   const flat = new Uint8Array(MAXP), seam = new Uint8Array(MAXP), group = new Uint8Array(MAXP), fin = new Uint8Array(MAXP);
-  /** @type {Array<((u: number, v: number) => number) | null>} */ const pattern = new Array(MAXP).fill(null);
+  const pattern = new Array(MAXP).fill(null);
+  let hasJoin = false, hasPattern = false, hasSeam = false;
   /** @type {Record<string, number>} */ const part = Object.create(null);
   names.forEach((name, i) => {
     const id = i + 1, p = o.parts[name], n = p.ramp.length;
@@ -235,13 +236,16 @@ export function createFigure(o) {
     key0[id] = colors.length; nSteps[id] = n;
     base[id] = Math.min(n - 1, p.base ?? (n <= 4 ? 1 : 2));
     dim[id] = p.dim ?? 0; flat[id] = p.flat ? 1 : 0; seam[id] = p.seam === false ? 0 : 1;
+    if (seam[id]) hasSeam = true;
     fin[id] = p.finish === 'metal' ? 1 : p.finish === 'gloss' ? 2 : 0;
     pattern[id] = p.pattern ?? null;
+    if (pattern[id]) hasPattern = true;
     group[id] = id;
     if (p.join !== undefined) {
       const j = part[p.join];
       if (j === undefined) throw new Error(`createFigure: part ${name} joins '${p.join}', which is not declared before it`);
       group[id] = group[j];
+      hasJoin = true;
     }
     for (let k = 0; k < n; k++) colors.push(p.ramp[k]);
   });
@@ -530,25 +534,24 @@ export function createFigure(o) {
     toRest(x, y, out) { return affineApply(Mi, x + ox, y + oy, out); },
     at(u, v, out) { affineApply(M, u, v, out); out[0] -= ox; out[1] -= oy; return out; },
 
-    finish() {
+    finish(retouch) {
       selout = o.selout ?? (bb[2] >= bb[0] && bb[3] - bb[1] + 1 >= 32);
-      // patterns read rest space through a frame that narrows to 0.7 at most (a three-quarter view): a material does not shrink
-      // into 1 px stripes on a front or back view (where u collapses)
-      const t = FR.turn, a = t < 0 ? -t : t, px = FR.px;
-      FR.turn = (t < 0 ? -1 : 1) * (a > 0.7 ? a : 0.7); FR.px = ST[PX0];
-      poseAffine(MP, FR); affineInverse(MP, MPi);
-      FR.turn = t; FR.px = px;
-      for (let e = 1; e <= nOwn; e++) {
-        // centre and scale of each own frame: px per unit = the part's drawn width factor (a solid's √(cos² + k² sin²),
-        // else |turn|), 0.7 at least; the −z side turns over between the 0.7 width and the front / back view
-        const o = e * FN, ea = OF[o + 10], ef = OF[o + 11], ek = OF[o + 12];
-        const wide = ek > 0 ? Math.sqrt(ea * ea + ek * ek * ef * ef) : ea, per = wide > 0.7 ? wide : 0.7;
-        const flip = OF[o + 13] < 0 && ea < 0.7 ? (2 * ea) / 0.7 - 1 : 1;
-        const uc = (OF[o + 8] + OF[o + 9]) * 0.5;
-        OF[o + 6] = uc; OF[o + 7] = ((ea > TMIN ? ea : TMIN) / per) * flip;
-        OF[o + 18] = OF[o + 14] + OF[o + 16] * uc; OF[o + 19] = OF[o + 15] + OF[o + 17] * uc;
+      if (hasPattern) {
+        const t = FR.turn, a = t < 0 ? -t : t, px = FR.px;
+        FR.turn = (t < 0 ? -1 : 1) * (a > 0.7 ? a : 0.7); FR.px = ST[PX0];
+        poseAffine(MP, FR); affineInverse(MP, MPi);
+        FR.turn = t; FR.px = px;
+        for (let e = 1; e <= nOwn; e++) {
+          const o = e * FN, ea = OF[o + 10], ef = OF[o + 11], ek = OF[o + 12];
+          const wide = ek > 0 ? Math.sqrt(ea * ea + ek * ek * ef * ef) : ea, per = wide > 0.7 ? wide : 0.7;
+          const flip = OF[o + 13] < 0 && ea < 0.7 ? (2 * ea) / 0.7 - 1 : 1;
+          const uc = (OF[o + 8] + OF[o + 9]) * 0.5;
+          OF[o + 6] = uc; OF[o + 7] = ((ea > TMIN ? ea : TMIN) / per) * flip;
+          OF[o + 18] = OF[o + 14] + OF[o + 16] * uc; OF[o + 19] = OF[o + 15] + OF[o + 17] * uc;
+        }
       }
       classify();
+      if (retouch) retouch(F);
       return G.emit(1, order);
     },
 
@@ -591,94 +594,122 @@ export function createFigure(o) {
   function classify() {
     if (bb[2] < bb[0]) return;
     const x0 = bb[0], x1 = bb[2], y0 = bb[1], y1 = bb[3];
+    const moff = MOFF, mxA = MX, myA = MY, pa = partA, tA = tone;
+    const nw1 = -W - 1, nw0 = -W, nw2 = -W + 1, pw1 = W - 1, pw0 = W, pw2 = W + 1;
+    const _lx = lx, _ly = ly, _selout = selout, _march = MARCH;
+    const _hasJoin = hasJoin, _hasSeam = hasSeam, _hasPat = hasPattern;
     for (let y = y0; y <= y1; y++) {
       const row = y * W;
       const ySafeL = y >= lY0 && y <= lY1, ySafeD = y >= dY0 && y <= dY1;
       for (let x = x0; x <= x1; x++) {
-        const i = row + x, p = partA[i];
+        const i = row + x, p = pa[i];
         if (p === 0) continue;
-        marked[i] = 0;
-        // 1. silhouette outline (4-neighbour next to empty)
-        const a = partA[i - 1], b = partA[i + 1], c = partA[i - W], d = partA[i + W];
+        if (_hasPat) marked[i] = 0;
+        const a = pa[i - 1], b = pa[i + 1], c = pa[i - W], d = pa[i + W];
         if (a === 0 || b === 0 || c === 0 || d === 0) {
           let k = 1;
-          if (selout) {
+          if (_selout) {
             let fx = 0, fy = 0;
-            for (let dn = 0; dn < 8; dn++) if (partA[i + N8[dn]] === 0) { fx += NX[dn]; fy += NY[dn]; }
-            const fl = Math.sqrt(fx * fx + fy * fy);
-            if (fl > 0 && (fx * lx + fy * ly) / fl > 0.45) k = key0[p];
+            if (pa[i + nw1] === 0) { fx--; fy--; }
+            if (c === 0) { fy--; }
+            if (pa[i + nw2] === 0) { fx++; fy--; }
+            if (a === 0) { fx--; }
+            if (b === 0) { fx++; }
+            if (pa[i + pw1] === 0) { fx--; fy++; }
+            if (d === 0) { fy++; }
+            if (pa[i + pw2] === 0) { fx++; fy++; }
+            const dot = fx * _lx + fy * _ly;
+            if (dot > 0 && dot * dot > 0.2025 * (fx * fx + fy * fy)) k = key0[p];
           }
-          tone[i] = k;
+          tA[i] = k;
           continue;
         }
-        const n = nSteps[p], gp = group[p];
+        const n = nSteps[p];
         let s = base[p] - dim[p];
         if (!flat[p]) {
-          // 2. seam: the part behind gets its darkest step where a part in front touches it
-          const seamHere = seam[p] !== 0 && ((a > p && group[a] !== gp) || (b > p && group[b] !== gp) || (c > p && group[c] !== gp) || (d > p && group[d] !== gp));
+          const gp = _hasJoin ? group[p] : p;
+          const seamHere = _hasSeam && seam[p] !== 0 && ((a > p && group[a] !== gp) || (b > p && group[b] !== gp) || (c > p && group[c] !== gp) || (d > p && group[d] !== gp));
           if (seamHere) s = 0;
           else {
-            // 3. form: march toward / away from the light inside this part
-            let dL = MARCH, dD = MARCH, hitL = 0;
-            if (ySafeL && x >= lX0 && x <= lX1) {
-              for (let k = 1; k <= MARCH; k++) {
-                const q = partA[i + MOFF[k]];
-                if (q !== p && group[q] !== gp) { dL = k; hitL = q; break; }
+            let dL = _march, dD = _march, hitL = 0;
+            if (!_hasJoin) {
+              if (ySafeL && x >= lX0 && x <= lX1) {
+                for (let k = 1; k <= _march; k++) {
+                  const q = pa[i + moff[k]];
+                  if (q !== p) { dL = k; hitL = q; break; }
+                }
+              } else {
+                for (let k = 1; k <= _march; k++) {
+                  const xx = x + mxA[k], yy = y + myA[k];
+                  const q = xx < 0 || yy < 0 || xx >= W || yy >= H ? 0 : pa[yy * W + xx];
+                  if (q !== p) { dL = k; hitL = q; break; }
+                }
+              }
+              if (ySafeD && x >= dX0 && x <= dX1) {
+                for (let k = 1; k <= _march; k++) {
+                  if (pa[i - moff[k]] !== p) { dD = k; break; }
+                }
+              } else {
+                for (let k = 1; k <= _march; k++) {
+                  const xx = x - mxA[k], yy = y - myA[k];
+                  if (xx < 0 || yy < 0 || xx >= W || yy >= H || pa[yy * W + xx] !== p) { dD = k; break; }
+                }
               }
             } else {
-              for (let k = 1; k <= MARCH; k++) {
-                const xx = x + MX[k], yy = y + MY[k];
-                const q = xx < 0 || yy < 0 || xx >= W || yy >= H ? 0 : partA[yy * W + xx];
-                if (q !== p && group[q] !== gp) { dL = k; hitL = q; break; }
+              if (ySafeL && x >= lX0 && x <= lX1) {
+                for (let k = 1; k <= _march; k++) {
+                  const q = pa[i + moff[k]];
+                  if (q !== p && group[q] !== gp) { dL = k; hitL = q; break; }
+                }
+              } else {
+                for (let k = 1; k <= _march; k++) {
+                  const xx = x + mxA[k], yy = y + myA[k];
+                  const q = xx < 0 || yy < 0 || xx >= W || yy >= H ? 0 : pa[yy * W + xx];
+                  if (q !== p && group[q] !== gp) { dL = k; hitL = q; break; }
+                }
               }
-            }
-            if (ySafeD && x >= dX0 && x <= dX1) {
-              for (let k = 1; k <= MARCH; k++) {
-                const q = partA[i - MOFF[k]];
-                if (q !== p && group[q] !== gp) { dD = k; break; }
-              }
-            } else {
-              for (let k = 1; k <= MARCH; k++) {
-                const xx = x - MX[k], yy = y - MY[k];
-                const q = xx < 0 || yy < 0 || xx >= W || yy >= H ? 0 : partA[yy * W + xx];
-                if (q !== p && group[q] !== gp) { dD = k; break; }
+              if (ySafeD && x >= dX0 && x <= dX1) {
+                for (let k = 1; k <= _march; k++) {
+                  const q = pa[i - moff[k]];
+                  if (q !== p && group[q] !== gp) { dD = k; break; }
+                }
+              } else {
+                for (let k = 1; k <= _march; k++) {
+                  const xx = x - mxA[k], yy = y - myA[k];
+                  const q = xx < 0 || yy < 0 || xx >= W || yy >= H ? 0 : pa[yy * W + xx];
+                  if (q !== p && group[q] !== gp) { dD = k; break; }
+                }
               }
             }
             const span = dL + dD - 1, t = (dL - 0.5) / span;
             let st = 0;
-            if (fin[p] === 1) {                           // metal: hard bands, a dark reflection band, a bounce rim
+            const fp = fin[p];
+            if (fp === 1) {
               if (span <= 2) st = t < 0.5 ? 2 : -1;
               else st = t < 0.14 ? 2 : t < 0.3 ? 1 : t < 0.46 ? -2 : t < 0.7 ? 0 : t < 0.88 ? -1 : 1;
               if (dL === 2 && hitL === 0) st = 2;
             } else if (span <= 2) st = t < 0.5 ? 1 : 0;
-            else if (span >= 10) {                        // a big mass: five bands across it
+            else if (span >= 10) {
               st = t < 0.1 ? 2 : t < 0.3 ? 1 : t > 0.86 ? -2 : t > 0.64 ? -1 : 0;
               if (dL === 2 && hitL === 0) st = 2;
             } else {
               if (t < 0.26) st = 1;
               else if (t > 0.7) st = -1;
               if (span >= 7 && t > 0.88) st = -2;
-              // rim: the cells right under a light-facing silhouette edge (outline cell at k = 1, empty at k = 2)
               if (dL === 2 && hitL === 0 && span >= 4) st = 2;
             }
-            if (fin[p] === 2 && span >= 4 && t < 0.12) st = 2;   // gloss: a narrow highlight on the lit edge
-            // occlusion: a part in FRONT lies toward the light, close by
+            if (fp === 2 && span >= 4 && t < 0.12) st = 2;
             if (hitL > p && dL <= 2) st = st > 0 ? 0 : st - 1;
             s += st;
           }
-          if (!seamHere) { const pf = pattern[p]; if (pf) { const ps = patternAt(pf, i, x, y); if (ps !== 0) { s += ps; marked[i] = 1; } } }
-        } else {
+          if (_hasPat && !seamHere) { const pf = pattern[p]; if (pf) { const ps = patternAt(pf, i, x, y); if (ps !== 0) { s += ps; marked[i] = 1; } } }
+        } else if (_hasPat) {
           const pf = pattern[p];
           if (pf) s += patternAt(pf, i, x, y);
         }
-        tone[i] = key0[p] + (s < 0 ? 0 : s > n - 1 ? n - 1 : s);
+        tA[i] = key0[p] + (s < 0 ? 0 : s > n - 1 ? n - 1 : s);
       }
     }
-    // 4. no lone px: an inside cell whose colour none of its 8 neighbours shows takes the tone most of its 4 neighbours
-    // in the same part have (the darker on a tie). Each sweep decides for every cell first (fixT), then writes; a
-    // second sweep catches a px the first one left alone or made. Form tones and a pattern's marks are cleaned apart: a
-    // cell the pattern changed takes a tone only from the mark's own cells and lends it to no other, so a band keeps
-    // one tone to its lit end and a 1 px fleck stays as drawn.
     let nCand = 0;
     for (let sweep = 0; sweep < 2; sweep++) {
       let lone = 0;
@@ -686,23 +717,23 @@ export function createFigure(o) {
         for (let y = y0; y <= y1; y++) {
           const row = y * W;
           for (let i = row + x0, end = row + x1; i <= end; i++) {
-            const ti = tone[i];
+            const ti = tA[i];
             if (ti <= 1) continue;
-            if (tone[i - 1] === ti || tone[i + 1] === ti || tone[i - W] === ti || tone[i + W] === ti) continue;
-            const p = partA[i];
+            if (tA[i - 1] === ti || tA[i + 1] === ti || tA[i - W] === ti || tA[i + W] === ti) continue;
+            const p = pa[i];
             if (p === 0 || flat[p]) continue;
-            if (partA[i - 1] === 0 || partA[i + 1] === 0 || partA[i - W] === 0 || partA[i + W] === 0) continue;
+            if (pa[i - 1] === 0 || pa[i + 1] === 0 || pa[i - W] === 0 || pa[i + W] === 0) continue;
             const col = colors[ti];
-            let same = false;
-            for (let dn = 0; dn < 8; dn++) if (colors[tone[i + N8[dn]]] === col) { same = true; break; }
-            if (same) continue;
-            const lo = key0[p], hi = lo + nSteps[p], mk = marked[i];
+            if (colors[tA[i + nw1]] === col || colors[tA[i + nw0]] === col || colors[tA[i + nw2]] === col ||
+                colors[tA[i - 1]] === col || colors[tA[i + 1]] === col ||
+                colors[tA[i + pw1]] === col || colors[tA[i + pw0]] === col || colors[tA[i + pw2]] === col) continue;
+            const lo = key0[p], hi = lo + nSteps[p], mk = _hasPat ? marked[i] : 0;
             let best = 0, bestN = 0;
             for (let k = 0; k < 4; k++) {
-              const j = i + N4[k], q = tone[j];
-              if (partA[j] !== p || q < lo || q >= hi || marked[j] !== mk) continue;
+              const j = i + N4[k], q = tA[j];
+              if (pa[j] !== p || q < lo || q >= hi || (_hasPat && marked[j] !== mk)) continue;
               let m = 0;
-              for (let e = 0; e < 4; e++) { const je = i + N4[e]; if (partA[je] === p && tone[je] === q && marked[je] === mk) m++; }
+              for (let e = 0; e < 4; e++) { const je = i + N4[e]; if (pa[je] === p && tA[je] === q && (!_hasPat || marked[je] === mk)) m++; }
               if (m > bestN || (m === bestN && q < best)) { bestN = m; best = q; }
             }
             if (bestN > 0) {
@@ -712,7 +743,6 @@ export function createFigure(o) {
           }
         }
       } else {
-        // Sweep 1: only cells that changed in sweep 0 or their 8-neighbours can possibly be lone now.
         if (nCand === 0) break;
         candIdx.subarray(0, nCand).sort();
         let prevI = -1;
@@ -720,23 +750,23 @@ export function createFigure(o) {
           const i = candIdx[ci];
           if (i === prevI) continue;
           prevI = i;
-          const ti = tone[i];
+          const ti = tA[i];
           if (ti <= 1) continue;
-          if (tone[i - 1] === ti || tone[i + 1] === ti || tone[i - W] === ti || tone[i + W] === ti) continue;
-          const p = partA[i];
+          if (tA[i - 1] === ti || tA[i + 1] === ti || tA[i - W] === ti || tA[i + W] === ti) continue;
+          const p = pa[i];
           if (p === 0 || flat[p]) continue;
-          if (partA[i - 1] === 0 || partA[i + 1] === 0 || partA[i - W] === 0 || partA[i + W] === 0) continue;
+          if (pa[i - 1] === 0 || pa[i + 1] === 0 || pa[i - W] === 0 || pa[i + W] === 0) continue;
           const col = colors[ti];
-          let same = false;
-          for (let dn = 0; dn < 8; dn++) if (colors[tone[i + N8[dn]]] === col) { same = true; break; }
-          if (same) continue;
-          const lo = key0[p], hi = lo + nSteps[p], mk = marked[i];
+          if (colors[tA[i + nw1]] === col || colors[tA[i + nw0]] === col || colors[tA[i + nw2]] === col ||
+              colors[tA[i - 1]] === col || colors[tA[i + 1]] === col ||
+              colors[tA[i + pw1]] === col || colors[tA[i + pw0]] === col || colors[tA[i + pw2]] === col) continue;
+          const lo = key0[p], hi = lo + nSteps[p], mk = _hasPat ? marked[i] : 0;
           let best = 0, bestN = 0;
           for (let k = 0; k < 4; k++) {
-            const j = i + N4[k], q = tone[j];
-            if (partA[j] !== p || q < lo || q >= hi || marked[j] !== mk) continue;
+            const j = i + N4[k], q = tA[j];
+            if (pa[j] !== p || q < lo || q >= hi || (_hasPat && marked[j] !== mk)) continue;
             let m = 0;
-            for (let e = 0; e < 4; e++) { const je = i + N4[e]; if (partA[je] === p && tone[je] === q && marked[je] === mk) m++; }
+            for (let e = 0; e < 4; e++) { const je = i + N4[e]; if (pa[je] === p && tA[je] === q && (!_hasPat || marked[je] === mk)) m++; }
             if (m > bestN || (m === bestN && q < best)) { bestN = m; best = q; }
           }
           if (bestN > 0) {
@@ -746,18 +776,16 @@ export function createFigure(o) {
         }
       }
       if (!lone) break;
-      // two lone cells side by side would trade tones for ever: where the cell a tone comes from is changing too, only
-      // the lighter of the two changes (the pair ends on the darker tone)
       for (let li = 0; li < lone; li++) {
         const i = loneIdx[li], q = fixT[i];
-        if (q === 0 || q < tone[i]) continue;
-        const pi = partA[i], mi = marked[i];
-        for (let k = 0; k < 4; k++) { const j = i + N4[k]; if (fixT[j] !== 0 && tone[j] === q && partA[j] === pi && marked[j] === mi) { fixT[i] = 0; break; } }
+        if (q === 0 || q < tA[i]) continue;
+        const pi = pa[i], mi = _hasPat ? marked[i] : 0;
+        for (let k = 0; k < 4; k++) { const j = i + N4[k]; if (fixT[j] !== 0 && tA[j] === q && pa[j] === pi && (!_hasPat || marked[j] === mi)) { fixT[i] = 0; break; } }
       }
       for (let li = 0; li < lone; li++) {
         const i = loneIdx[li], q = fixT[i];
         if (q !== 0) {
-          tone[i] = q; fixT[i] = 0;
+          tA[i] = q; fixT[i] = 0;
           if (sweep === 0) {
             if (nCand + 9 > candIdx.length) { const nc = new Int32Array(candIdx.length * 2); nc.set(candIdx); candIdx = nc; }
             candIdx[nCand++] = i;

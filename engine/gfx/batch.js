@@ -219,6 +219,8 @@ export class Batch {
     this._lb = new Float64Array(LINE_STRIDE * 64);
     /** true once a primitive was queued that feeds the light scene: emis > 0, or emisGI > 0 when that is set (reset by clear()) */
     this.hasEmissive = false;
+    /** true once a primitive was queued with occluder opacity >= 128 (reset by clear()) */
+    this.hasOccluder = false;
     this._uploaded = 0;
     // sticky style, in ONE Int32Array (S_ZB … S_OW): a number stored in an object field can be boxed (a field
     // that ever held a non-integer keeps a heap number per store — measured in style(): 1.3 KB of garbage per frame)
@@ -319,6 +321,7 @@ export class Batch {
   _next() {
     if (this.count === this._cap) this._grow();
     if (this._s[S_EGI] < 0 ? this._s[S_EMIS] !== 0 : this._s[S_EGI] > 0) this.hasEmissive = true;   // (what the LIGHT sees)
+    if (this._s[S_OCC] >= 128) this.hasOccluder = true;
     return (this.count++) * WORDS;
   }
 
@@ -346,7 +349,7 @@ export class Batch {
   }
 
   /** Drop everything queued (the renderer calls this in begin()). */
-  clear() { this.count = 0; this.hasEmissive = false; return this; }
+  clear() { this.count = 0; this.hasEmissive = false; this.hasOccluder = false; return this; }
 
   // ---- primitives -------------------------------------------------------------------------
 
@@ -404,6 +407,7 @@ export class Batch {
       i += WORDS;
     }
     if (emis && count > this.count) this.hasEmissive = true;
+    if (occ >= 128 && count > this.count) this.hasOccluder = true;
     this.count = count;
     return this;
   }
@@ -874,9 +878,8 @@ export class Batch {
     if (!gl || !this._prog || n === 0) return 0;
     gl.bindVertexArray(this._vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this._vbo);
-    // orphan + refill: no sync with last frame's draw, no garbage (WebGL2 length overload)
-    gl.bufferData(gl.ARRAY_BUFFER, this._cap * STRIDE, gl.STREAM_DRAW);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, this._u, 0, n * WORDS);
+    // orphan + upload exact instance range in one WebGL2 call (no garbage)
+    gl.bufferData(gl.ARRAY_BUFFER, this._u, gl.STREAM_DRAW, 0, n * WORDS);
     gl.useProgram(this._prog.program);
     gl.uniform2f(this._prog.loc.u_origin, originX, originY);
     gl.uniform2f(this._prog.loc.u_bufSize, bufW, bufH);

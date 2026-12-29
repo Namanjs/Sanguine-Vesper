@@ -430,9 +430,12 @@ const init = () => {
   g.p.runes.push('rapture', 'writhe'); g.toggleRune('rapture')
   assert.equal(g.p.equipped.length, 2)
   // Blood Rapture heals +30 HP on visceral!
-  h.y = 232; h.offset = 0; h.hp = 50; h.rally = 0
+  h.y = 232; h.offset = 0; h.hp = 50; h.rally = 0; h.d = 1
   e.y = 232; e.x = h.x + 30; e.hp = e.max = 400; g.act(e, 'kneel', 100)
-  tick(1, 'light'); until(() => h.hp > 50, 30)
+  assert.equal(g.executionReady(), e)
+  tick(1, 'light')
+  assert.equal(h.act, 'execute')
+  until(() => h.hp > 50, 30)
   assert.equal(h.hp, 80, 'Blood Rapture Rune heals +30 HP on Visceral Execution')
 
   // Red-Lantern Window NPC + Tiny Music Box staggers Father Valen with dialogue!

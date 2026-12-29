@@ -1,6 +1,17 @@
-import { bakeReflection, setFrame, layerStack, registerPalette, buildPalette, rampFrom, mixRamps, keyLight, mergeEnv,
- bakeScene, bakeOcclusion, paintSurface, formRound, formPlane, formRidged, formRelief, shapePoly, shapeRect,
- patternOf, valueNoise as N, hash2, OCC_CAST } from '../../engine/pixelcore.js'
+import { bakeReflection } from '../../engine/gfx/reflect.js'
+import { setFrame } from '../../engine/core/scale.js'
+import { layerStack } from '../../engine/world/stack.js'
+import { registerPalette, buildPalette, rampFrom, mixRamps } from '../../engine/gfx/palette.js'
+import { keyLight } from '../../engine/gfx/lightenv.js'
+import { mergeEnv } from '../../engine/app/app.js'
+import { bakeScene } from '../../engine/world/bake.js'
+import { bakeOcclusion } from '../../engine/paint/rimbake.js'
+import { paintSurface } from '../../engine/paint/form-surface.js'
+import { formRound, formPlane, formRidged, formRelief } from '../../engine/paint/form-frame.js'
+import { shapePoly, shapeRect } from '../../engine/paint/form-shape.js'
+import { patternOf } from '../../engine/paint/form-material.js'
+import { valueNoise as N, hash2 } from '../../engine/core/rng.js'
+import { OCC_CAST } from '../../engine/gfx/pixelbuf.js'
 import plan from './plan.json' with {type:'json'}
 export const [W,H]=plan.size, [END,HEIGHT]=plan.scene
 setFrame(W,H)
@@ -164,21 +175,29 @@ function pen(p,z,rng) {
 // The chosen texel brings its relief along.
 function settlePlane(p,limit=41){
  const {w,h}=p,colors=new Uint32Array(p.albedo.buffer),aux=new Uint32Array(p.aux.buffer)
- const offsets=[-1,1,-w,w]
- for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){
-  const i=x+w*y,here=colors[i],form=aux[i]
-  if(!(form&255)||form&65280)continue
-  let best=limit*limit,other=i
-  for(const off of offsets){
-   const j=i+off,there=colors[j]
-   if(!(aux[j]&255)||aux[j]&65280)continue
-   let cost=((here&255)-(there&255))**2+((here>>8&255)-(there>>8&255))**2+((here>>16&255)-(there>>16&255))**2
-   if(cost===0&&aux[j]===form){other=i;break}
-   if(cost<best&&(colors[j+off]===there||colors[j+(off===1||off===-1?w:1)]===there||colors[j-(off===1||off===-1?w:1)]===there)){
-    best=cost;other=j
+ const lim2=limit*limit
+ for(let y=1,ym=h-1;y<ym;y++){
+  const row=w*y
+  for(let x=1,xm=w-1;x<xm;x++){
+   const i=row+x,form=aux[i]
+   if(!(form&255)||(form&65280))continue
+   const here=colors[i],hr=here&255,hg=(here>>8)&255,hb=(here>>16)&255
+   let best=lim2,other=i
+   for(let k=0;k<4;k++){
+    const off=k===0?-1:k===1?1:k===2?-w:w
+    const j=i+off,aj=aux[j]
+    if(!(aj&255)||(aj&65280))continue
+    const there=colors[j]
+    if(there===here&&aj===form){other=i;break}
+    const dr=hr-(there&255),dg=hg-((there>>8)&255),db=hb-((there>>16)&255)
+    const cost=dr*dr+dg*dg+db*db
+    if(cost<best){
+     const perp=k<2?w:1
+     if(colors[j+off]===there||colors[j+perp]===there||colors[j-perp]===there){best=cost;other=j}
+    }
    }
+   if(other!==i){colors[i]=colors[other];aux[i]=aux[other]}
   }
-  if(other!==i){colors[i]=colors[other];aux[i]=aux[other]}
  }
 }
 function skyline(ctx,title,dawn){

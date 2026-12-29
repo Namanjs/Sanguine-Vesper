@@ -82,9 +82,10 @@ void main() {
   for (int j = 0; j < 2; j++) for (int i = 0; i < 2; i++) {
     ivec2 p = base + ivec2(i, j);
     if (p.x < 0 || p.y < 0 || p.x >= size.x || p.y >= size.y) continue;
-    vec3 c = textureLod(u_hdr, (vec2(p) + 0.5) / vec2(size), 0.0).rgb;
+    vec3 c = texelFetch(u_hdr, p, 0).rgb;
     vec2 ze = texelFetch(u_gAux, p, 0).rg;
     float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    if (ze.g <= 0.0 && lum <= u_p.x) continue;
     float k = clamp((lum - u_p.x) * u_p.y, 0.0, 1.0);
     float w = max(k * k * (3.0 - 2.0 * k), clamp(ze.g * u_p.z, 0.0, 1.0));
     if (ze.r > 0.985 || ze.r < 0.002) w *= u_p.w;
@@ -107,20 +108,21 @@ void main() {
   o_color = vec4(c * 0.125, 1.0);
 }`;
 
-const DOWNBLUR_FS = HEAD + /* glsl */`
-uniform sampler2D u_src;     // L2
-uniform vec2 u_srcTexel;
-uniform float u_spread;      // kernel scale (1 = σ ≈ 2.8 source texels ≈ 11 px)
+const BLUR1D_FS = HEAD + /* glsl */`
+uniform sampler2D u_src;
+uniform vec2 u_dir;          // step per tap in UV units (e.g. vec2(texelX * spread, 0) or vec2(0, texelY * spread))
+uniform vec2 u_uvScale;      // 1 / dst size (or 2 / src size when downsampling)
 out vec4 o_color;
-const float WGT[5] = float[5](1.0, 0.775, 0.361, 0.101, 0.017);   // exp(-k² · 0.255)
+const float WGT[5] = float[5](1.0, 0.775, 0.361, 0.101, 0.017);   // exp(-k² · 0.255), sum = 3.508
+const float INV_W = 1.0 / 3.508;
 void main() {
-  vec2 uv = gl_FragCoord.xy * 2.0 * u_srcTexel, d = u_srcTexel * 2.0 * u_spread;
-  vec3 c = vec3(0.0); float ws = 0.0;
-  for (int j = -4; j <= 4; j++) for (int i = -4; i <= 4; i++) {
-    float w = WGT[abs(i)] * WGT[abs(j)];
-    c += textureLod(u_src, uv + vec2(float(i), float(j)) * d, 0.0).rgb * w; ws += w;
+  vec2 uv = gl_FragCoord.xy * u_uvScale;
+  vec3 c = textureLod(u_src, uv, 0.0).rgb;
+  for (int i = 1; i <= 4; i++) {
+    vec2 o = u_dir * float(i);
+    c += (textureLod(u_src, uv + o, 0.0).rgb + textureLod(u_src, uv - o, 0.0).rgb) * WGT[i];
   }
-  o_color = vec4(c / ws, 1.0);
+  o_color = vec4(c * INV_W, 1.0);
 }`;
 
 const COMBINE_FS = HEAD + /* glsl */`
@@ -138,44 +140,42 @@ vec3 tap4(sampler2D s, vec2 uv, vec2 h) {   // 4 bilinear taps at ±half a texel
 }
 void main() {
   vec2 uv = gl_FragCoord.xy * u_t1;
-  vec3 c = tap4(u_l1, uv, u_t1 * 0.5) * u_w.x + tap4(u_l2, uv, u_t2 * 0.5) * u_w.y + tap4(u_l3, uv, u_t3 * 0.5) * u_w.z;
+  vec3 c = tap4(u_l1, uv, u_t1 * 0.5) * u_w.x + tap4(u_l2, uv, u_t2 * 0.5) * u_w.y;
+  if (u_w.z > 0.0) c += tap4(u_l3, uv, u_t3 * 0.5) * u_w.z;
   o_color = vec4(c, 1.0);
 }`;
 
-/** the wide glow round the point lights: window + threshold + gaussian over L2, quarter res (see env.bloom.glow) */
+/** the wide glow round the point lights: threshold + light window once per L2 texel, then separable 9-tap H + V blur */
 const GLOW_LIGHTS = 6;
-const GLOW_FS = HEAD + `#define GLOW_LIGHTS ${GLOW_LIGHTS}
+const GLOW_MASK_FS = HEAD + `#define GLOW_LIGHTS ${GLOW_LIGHTS}
 ` + /* glsl */`
 uniform sampler2D u_src;     // L2
 uniform vec2 u_srcTexel;
-uniform float u_spread;
 uniform vec2 u_thr;          // soft threshold on the luminance of L2: x = start, y = 1 / width
 uniform vec4 u_vsize;        // xy = virtual full-res size (px), zw = anchoring offset (buffer px = uv · size − anchor)
 uniform int u_winN;          // > 0: only the source inside a window round one of these lights; 0 = everywhere
 uniform vec4 u_win[GLOW_LIGHTS];   // xy = buffer px of a point light, z = window radius px, w = weight
 out vec4 o_color;
-const float WGT[5] = float[5](1.0, 0.775, 0.361, 0.101, 0.017);
 void main() {
-  vec2 uv = gl_FragCoord.xy * u_srcTexel, d = u_srcTexel * u_spread;   // same resolution as L2: a blur, not a downsample
-  vec3 c = vec3(0.0); float ws = 0.0;
-  for (int j = -4; j <= 4; j++) for (int i = -4; i <= 4; i++) {
-    float w = WGT[abs(i)] * WGT[abs(j)];
-    vec2 tuv = uv + vec2(float(i), float(j)) * d;
-    vec3 t = textureLod(u_src, tuv, 0.0).rgb;
-    float k = clamp((dot(t, vec3(0.2126, 0.7152, 0.0722)) - u_thr.x) * u_thr.y, 0.0, 1.0);
-    k = k * k * (3.0 - 2.0 * k);
-    if (u_winN > 0) {
-      vec2 p = tuv * u_vsize.xy - u_vsize.zw;
-      float m = 0.0;
-      for (int q = 0; q < GLOW_LIGHTS; q++) {
-        if (q >= u_winN) break;
-        m = max(m, u_win[q].w * (1.0 - smoothstep(0.6 * u_win[q].z, u_win[q].z, distance(p, u_win[q].xy))));
-      }
-      k *= m;
+  vec2 uv = gl_FragCoord.xy * u_srcTexel;
+  vec3 t = texelFetch(u_src, ivec2(gl_FragCoord.xy), 0).rgb;
+  float k = clamp((dot(t, vec3(0.2126, 0.7152, 0.0722)) - u_thr.x) * u_thr.y, 0.0, 1.0);
+  if (k <= 0.0) { o_color = vec4(0.0); return; }
+  k = k * k * (3.0 - 2.0 * k);
+  if (u_winN > 0) {
+    vec2 p = uv * u_vsize.xy - u_vsize.zw;
+    float m = 0.0;
+    for (int q = 0; q < GLOW_LIGHTS; q++) {
+      if (q >= u_winN) break;
+      vec2 dd = p - u_win[q].xy;
+      float r = u_win[q].z;
+      float d2 = dot(dd, dd);
+      if (d2 >= r * r) continue;
+      m = max(m, u_win[q].w * (1.0 - smoothstep(0.6 * r, r, sqrt(d2))));
     }
-    c += t * (k * w); ws += w;
+    k *= m;
   }
-  o_color = vec4(c / ws, 1.0);
+  o_color = vec4(t * k, 1.0);
 }`;
 
 /** GLSL: the smooth glow at a buffer pixel (3×3 tent over the quarter-res texture, anchoring undone) */
@@ -230,10 +230,14 @@ void main() {
   vec3 b = texelFetch(u_src, ip, 0).rgb;
   float bl = max(max(b.r, b.g), b.b), x = bl / u_q.x;
   // the pixel's own layer: its Bayer threshold moves the level edges (a dithered seam on the layer, not a ring)
-  float zb = floor(texelFetch(u_gAux, ip, 0).r * 255.0 + 0.5);
-  bool far = zb > u_dw.w;
-  float thr = bayer4(ip + u_clsAnchor[scrollClass(zb)]);
-  x += (thr - 0.5) * (far ? u_dw.x : u_dw.y);
+  bool far = false;
+  float thr = 0.5;
+  if (u_dw.x > 0.0 || u_dw.y > 0.0 || u_dw.z > 0.0) {
+    float zb = floor(texelFetch(u_gAux, ip, 0).r * 255.0 + 0.5);
+    far = zb > u_dw.w;
+    thr = bayer4(ip + u_clsAnchor[scrollClass(zb)]);
+    x += (thr - 0.5) * (far ? u_dw.x : u_dw.y);
+  }
   bool hf = u_q.z > 0.5;
   float t0 = hf ? 0.25 : 0.5, t1 = hf ? 0.75 : 0.5;         // without the half level state 1 is empty
   int st = x < t0 ? 0 : x < t1 ? 1 : x < 1.5 ? 2 : 3;
@@ -283,19 +287,20 @@ export function createBloomPass(gl, caps, size) {
     } catch (e) { /* keep RGBA16F */ }
   }
   const mkT = (w, h) => createTarget(gl, { width: w, height: h, attachments: att });
-  const l1 = mkT(vw / 2, vh / 2), l2 = mkT(vw / 4, vh / 4), l3 = mkT(vw / 8, vh / 8);
+  const l1 = mkT(vw / 2, vh / 2), l2 = mkT(vw / 4, vh / 4), l3 = mkT(vw / 8, vh / 8), l3t = mkT(vw / 8, vh / 8);
   const comb = mkT(vw / 2, vh / 2), out = mkT(W, H);
-  const l3g = mkT(vw / 4, vh / 4);         // the glow round the point lights (env.bloom.glow), quarter res
+  const l3g = mkT(vw / 4, vh / 4), l3gt = mkT(vw / 4, vh / 4);         // wide glow round point lights (separable ping-pong)
   const t1 = new Float32Array([2 / vw, 2 / vh]), t2 = new Float32Array([4 / vw, 4 / vh]), t3 = new Float32Array([8 / vw, 8 / vh]);
 
   const pExtract = createProgram(gl, FULLSCREEN_VS, EXTRACT_FS, 'bloom.extract');
   const pDown = createProgram(gl, FULLSCREEN_VS, DOWN_FS, 'bloom.down');
-  const pDownBlur = createProgram(gl, FULLSCREEN_VS, DOWNBLUR_FS, 'bloom.downblur');
+  const pBlur1D = createProgram(gl, FULLSCREEN_VS, BLUR1D_FS, 'bloom.blur1d');
   const pCombine = createProgram(gl, FULLSCREEN_VS, COMBINE_FS, 'bloom.combine');
   const pResolve = createProgram(gl, FULLSCREEN_VS, RESOLVE_FS, 'bloom.resolve');
-  const pGlow = createProgram(gl, FULLSCREEN_VS, GLOW_FS, 'bloom.glow');
+  const pGlowMask = createProgram(gl, FULLSCREEN_VS, GLOW_MASK_FS, 'bloom.glowmask');
   const glowP = new Float32Array([1 / vw, 1 / vh, 0, 0]), glowAnchor = new Float32Array(2);
-  const UG = { u_src: { tex: /** @type {WebGLTexture|null} */ (null), unit: 0 }, u_srcTexel: /** @type {Float32Array} */ (/** @type {any} */ (null)), u_spread: 1, u_thr: new Float32Array(2),
+  const UB = { u_src: { tex: /** @type {WebGLTexture|null} */ (null), unit: 0 }, u_dir: new Float32Array(2), u_uvScale: new Float32Array(2) };
+  const UG = { u_src: { tex: /** @type {WebGLTexture|null} */ (null), unit: 0 }, u_srcTexel: t2, u_thr: new Float32Array(2),
     u_vsize: new Float32Array([vw, vh, 0, 0]), u_winN: 0, u_win: new Float32Array(GLOW_LIGHTS * 4) };
   // flat levels with hysteresis: two targets (colour + level), swapped every frame
   const pQuant = createProgram(gl, FULLSCREEN_VS, QUANT_FS, 'bloom.quant');
@@ -353,19 +358,25 @@ export function createBloomPass(gl, caps, size) {
       l1.bind(); pExtract.use(); pExtract.set(UE); drawFullscreen(gl);
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, null);
 
-      // down → L2, then down + wide gaussian → L3 (the halo)
+      // down → L2, then (only when halo > 0) separable down + wide gaussian → L3
       const halo = Math.max(0, num(b.halo, 0.1));
       US.u_src.tex = l1.tex[0]; US.u_srcTexel = t1; l2.bind(); pDown.use(); pDown.set(US); drawFullscreen(gl);
-      US.u_src.tex = l2.tex[0]; US.u_srcTexel = t2;
-      US.u_spread = Math.min(40, Math.max(8 * UMIN, num(b.radius, 10 * UK))) / 22;
-      l3.bind(); pDownBlur.use(); pDownBlur.set(US); drawFullscreen(gl);
-      // the wide glow of the bright emitters round the point lights (a light's presence in the air)
+      if (halo > 0) {
+        const sp = Math.min(40, Math.max(8 * UMIN, num(b.radius, 10 * UK))) / 22;
+        UB.u_src.tex = l2.tex[0]; UB.u_uvScale[0] = t3[0]; UB.u_uvScale[1] = t3[1];
+        UB.u_dir[0] = t2[0] * 2 * sp; UB.u_dir[1] = 0;
+        l3t.bind(); pBlur1D.use(); pBlur1D.set(UB); drawFullscreen(gl);
+        UB.u_src.tex = l3t.tex[0];
+        UB.u_dir[0] = 0; UB.u_dir[1] = t3[1] * sp;
+        l3.bind(); pBlur1D.set(UB); drawFullscreen(gl);
+      }
+      // the wide glow of the bright emitters round the point lights (separable: mask → H blur → V blur)
       const gw = b.glow || EMPTY, glowGain = Math.max(0, num(gw.gain, 1.8)) * intensity;
       glowP[2] = glowGain; glowAnchor[0] = ax; glowAnchor[1] = ay;
       if (glowGain > 0) {
         UG.u_src.tex = l2.tex[0]; UG.u_srcTexel = t2;
         // taps are `spread` L2 texels (4 px) apart, gaussian σ = 1.4 taps → σ ≈ radius / 2
-        UG.u_spread = Math.min(40, Math.max(6 * UMIN, num(gw.radius, 8 * UK))) / 11.2;
+        const gSpread = Math.min(40, Math.max(6 * UMIN, num(gw.radius, 8 * UK))) / 11.2;
         UG.u_thr[0] = Math.max(0, num(gw.threshold, 0.02)); UG.u_thr[1] = 1 / Math.max(1e-3, num(gw.knee, 0.04));
         UG.u_vsize[2] = ax; UG.u_vsize[3] = ay;
         // the point lights of the frame (kind 1): the emitters round them are the only source
@@ -383,7 +394,15 @@ export function createBloomPass(gl, caps, size) {
         }
         UG.u_winN = nl;
         if (lights && nl === 0) glowP[2] = 0;              // no point light in view: no glow, no pass
-        else { l3g.bind(); pGlow.use(); pGlow.set(UG); drawFullscreen(gl); }
+        else {
+          l3g.bind(); pGlowMask.use(); pGlowMask.set(UG); drawFullscreen(gl);
+          UB.u_src.tex = l3g.tex[0]; UB.u_uvScale[0] = t2[0]; UB.u_uvScale[1] = t2[1];
+          UB.u_dir[0] = t2[0] * gSpread; UB.u_dir[1] = 0;
+          l3gt.bind(); pBlur1D.use(); pBlur1D.set(UB); drawFullscreen(gl);
+          UB.u_src.tex = l3gt.tex[0];
+          UB.u_dir[0] = 0; UB.u_dir[1] = t2[1] * gSpread;
+          l3g.bind(); pBlur1D.set(UB); drawFullscreen(gl);
+        }
       }
 
       // combine at L1 size
@@ -437,9 +456,9 @@ export function createBloomPass(gl, caps, size) {
      */
     resetHistory() { qCamX = NaN; qCamY = NaN; },
     dispose() {
-      for (const t of [l1, l2, l3, l3g, comb, out]) t.dispose();
+      for (const t of [l1, l2, l3, l3t, l3g, l3gt, comb, out]) t.dispose();
       if (qt) for (const t of qt) t.dispose();
-      for (const p of [pExtract, pDown, pDownBlur, pCombine, pResolve, pQuant, pGlow]) gl.deleteProgram(p.program);
+      for (const p of [pExtract, pDown, pBlur1D, pCombine, pResolve, pQuant, pGlowMask]) gl.deleteProgram(p.program);
     },
   };
 }

@@ -1,6 +1,6 @@
 import {tactics,learn} from './game/tactics.js'
 import {sanitizeDistricts} from './game/districts.js'
-import {createApp} from '../engine/pixelcore.js'
+import {createApp} from '../engine/app/app.js'
 import {Interface} from './ui/interface.js'
 import {fit,view} from './ui/display.js'
 import {W,H,END,bake,bakeInterior,stack,lighting,clamp,lamps} from './world/city.js'
@@ -8,10 +8,14 @@ import {Stage} from './render/stage.js'
 import {Hunt,blank,key,RUNES,ARMORS,MAX_FORGE} from './game/hunt.js'
 import {pilot} from './game/pilot.js'
 import {Cathedral} from './audio/audio.js'
+import {CombatLab} from './game/lab.js'
+import {LabOverlay} from './render/lab-overlay.js'
+import {LabPanel} from './ui/lab-panel.js'
 
 const node=!!globalThis.__PX_NODE_RUN__,canvas=document.getElementById('view')
-const load=(id)=>{try{return JSON.parse(localStorage.getItem(id))}catch{return null}}
-const store=(id,data)=>{try{localStorage.setItem(id,JSON.stringify(data))}catch{}}
+const labMode=!node&&new URLSearchParams(location.search).get('lab')==='1'
+const load=(id)=>{if(labMode&&id===key)return null;try{return JSON.parse(localStorage.getItem(id))}catch{return null}}
+const store=(id,data)=>{if(labMode)return;try{localStorage.setItem(id,JSON.stringify(data))}catch{}}
 function sanitizeSave(raw){
  if(!raw||typeof raw!=='object')return null
  const base=blank(Math.max(0,raw.cycle|0),false)
@@ -66,8 +70,31 @@ const input={
  }
 }
 let ui,mode='title',title=true,game=null,stage,instance,back='title',controlsBack='settings'
-let pointer=null,keyQueue=[],rebinding=null,localSave=sanitizeSave(load(key)),demo=false,muted=false
+let pointer=null,keyQueue=[],rebinding=null,localSave=labMode?null:sanitizeSave(load(key)),demo=false,muted=false
 let heavyHoldKeys=new Set(),heavyHoldMouse=false,retryTap=false
+let lab=null,labOverlay=null,labPanel=null,labAccum=0,labLastRaf=0
+const labPerf={dts:[],lastDt:0,meanDt:0,p95Dt:0,maxDt:0,drops25:0,drops33:0,samples:0}
+const labInputLat={samples:[],lastMs:0,meanMs:0,maxMs:0}
+let lastKeyDownMs=0
+const recordLabDt=(dt)=>{
+ if(!(dt>0)||dt>500)return
+ labPerf.lastDt=dt;labPerf.samples++
+ if(dt>25)labPerf.drops25++
+ if(dt>33.333)labPerf.drops33++
+ labPerf.dts.push(dt)
+ if(labPerf.dts.length>240)labPerf.dts.shift()
+ let sum=0,mx=0
+ for(const v of labPerf.dts){sum+=v;if(v>mx)mx=v}
+ const s=labPerf.dts.slice().sort((a,b)=>a-b)
+ labPerf.meanDt=sum/labPerf.dts.length
+ labPerf.p95Dt=s[Math.floor(0.95*(s.length-1))]||0
+ labPerf.maxDt=mx
+}
+const resetLabPerf=()=>{
+ labPerf.dts.length=0;labPerf.lastDt=0;labPerf.meanDt=0;labPerf.p95Dt=0;labPerf.maxDt=0
+ labPerf.drops25=0;labPerf.drops33=0;labPerf.samples=0;labLastRaf=0
+ labInputLat.samples.length=0;labInputLat.lastMs=0;labInputLat.meanMs=0;labInputLat.maxMs=0
+}
 const cam={x:0,y:0,shakeX:0,shakeY:0}
 const report={events:{},zones:new Set(),phases:new Set()}
 
@@ -107,7 +134,7 @@ function onEvent(e){
  if(e.type==='win')open('win')
  else if(e.type==='dream')open('dream')
  else if(e.type==='travel')track(true)
- stage.react(e);audio.play(e.type,Number.isFinite(e.x)?(e.x-cam.x-W/2)/(W/2):0)
+ stage.react(e);audio.play(e.type,Number.isFinite(e.x)?(e.x-cam.x-W/2)/(W/2):0,e.n)
  if(e.type==='dmg'&&e.kind==='melee'&&!e.player)audio.play(['serration','steel','links','anvil','steel'][game.h.wpn])
  if(e.type==='shield')audio.play('anvil')
  if(e.type==='ambush')audio.play('wail')
@@ -155,12 +182,94 @@ function setup(app,home,p){
  stage=new Stage(app,env,title,solid)
  if(!title){
   game=new Hunt(p,onEvent,saved=>{
-   if(demo)return
+   if(demo||labMode)return
    localSave=structuredClone(saved);store(key,localSave)
   })
   game.save();track(true)
  }else game=null
  open(home?'title':'play')
+}
+function syncLabWorld(){
+ game=lab.game
+ for(const k of ['particles','stains','ghosts','fragments','floats','shots'])stage[k].length=0
+ stage.travelFade=0
+ track(true)
+}
+function stepLabInput(inp){
+ if(inp.action&&lastKeyDownMs>0)lab.recordInputQueued(inp.action,lastKeyDownMs)
+ const prevConsumed=lab.lastConsumed
+ lab.tick(inp)
+ labPanel?.syncWeapon()
+ if(lab.lastConsumed&&lab.lastConsumed!==prevConsumed&&lab.lastConsumed.queuedMs>0){
+  const ms=Math.max(0,lab.lastConsumed.consumedMs-lab.lastConsumed.queuedMs)
+  labInputLat.lastMs=ms
+  labInputLat.samples.push(ms)
+  if(labInputLat.samples.length>120)labInputLat.samples.shift()
+  let sum=0,mx=0
+  for(const v of labInputLat.samples){sum+=v;if(v>mx)mx=v}
+  labInputLat.meanMs=sum/labInputLat.samples.length
+  labInputLat.maxMs=mx
+  lastKeyDownMs=0
+ }
+ track()
+ stage.tick(game,cam,options)
+}
+function setupLab(app){
+ stage?.dispose();labOverlay?.dispose();labPanel?.dispose()
+ title=false;demo=false;pointer=null;keyQueue.length=0;heavyHoldKeys.clear();heavyHoldMouse=false
+ app.input?.reset?.()
+ report.events={};report.zones.clear();report.phases.clear()
+ const env=lighting(false),world=bake(false,false)
+ app.renderer.setEnvironment(env)
+ const map=world.buffers.surface
+ const solid=new Uint8Array(map.w*map.h)
+ for(let i=0;i<solid.length;i++)solid[i]=+(map.albedo[i*4+3]>=128)
+ street=world;street.mask=solid;loadedRoom=-1
+ app.setLayers(world)
+ Object.assign(cam,{x:0,y:0,shakeX:0,shakeY:0})
+ canvas.style.setProperty('--zoom','1')
+ stage=new Stage(app,env,false,solid)
+ const params=new URLSearchParams(location.search)
+ lab=new CombatLab({
+  actorId:params.get('actor')||'torch',
+  attackId:params.get('attack')||undefined,
+  distance:params.has('dist')?Number(params.get('dist')):undefined,
+  wpn:params.has('wpn')?Number(params.get('wpn')):0,
+  ext:params.get('ext')==='1',
+  notify:onEvent
+ })
+ game=lab.game
+ resetLabPerf();track(true)
+ const stageEl=document.getElementById('stage')
+ labOverlay=new LabOverlay(stageEl)
+ labPanel=new LabPanel(stageEl,lab,{
+  onWorldSync:syncLabWorld,
+  stepOnce:()=>{stepLabInput({x:0,y:0,action:null,holdHeavy:false})},
+  setOverlay:(v)=>{lab.showOverlay=v;labOverlay.visible=v}
+ })
+ open('play')
+ globalThis.__svLab={
+  get lab(){return lab},
+  snapshot:()=>lab.snapshot(),
+  perf:()=>({...labPerf,inputLatency:{...labInputLat}}),
+  resetPerf:resetLabPerf,
+  selectActor:(id,atk=null,resetDist=true)=>{lab.selectActor(id,atk,resetDist);syncLabWorld();labPanel.sync()},
+  selectAttack:(id,trigger=true,resetDist=false)=>{lab.selectAttack(id,trigger,resetDist);syncLabWorld();labPanel.sync()},
+  setDistance:(d)=>{lab.setDistance(d);syncLabWorld();labPanel.sync()},
+  setWeapon:(w,ext=false)=>{lab.setWeapon(w,ext);labPanel.sync()},
+  setPaused:(v)=>{lab.paused=!!v;labPanel.sync()},
+  setTimeScale:(v)=>{lab.timeScale=Number(v)||1;labPanel.sync()},
+  setOverlay:(v)=>{lab.showOverlay=!!v;labOverlay.visible=!!v;labPanel.sync()},
+  setPanelCollapsed:(v)=>labPanel.collapse(!!v),
+  setInfHp:(p,e)=>{lab.infPlayerHp=!!p;lab.infEnemyHp=!!e;labPanel.sync()},
+  repeat:()=>{lab.reset(true);syncLabWorld();labPanel.sync()},
+  reset:(trigger=false)=>{lab.reset(trigger);syncLabWorld();labPanel.sync()},
+  step:(n=1,inp={x:0,y:0,action:null,holdHeavy:false})=>{
+   for(let i=0;i<n;i++)stepLabInput(i===0?inp:{x:inp.x||0,y:inp.y||0,action:null,holdHeavy:!!inp.holdHeavy})
+   labPanel.sync()
+  },
+  runScenario:(id,opts)=>lab.runScenario(id,opts)
+ }
 }
 function change(home,p){
  mode='loading'
@@ -276,11 +385,24 @@ function nextAction(I){
 function level(app){
  instance=app;demo=app.param('demo',false);muted=app.param('mute',false)
  return {camera:cam,
-  enter(){setup(app,!node&&!demo&&!app.param('play',false),blank())},
-  exit(){stage?.dispose()},
+  enter(){if(labMode)setupLab(app);else setup(app,!node&&!demo&&!app.param('play',false),blank())},
+  exit(){stage?.dispose();labOverlay?.dispose();labPanel?.dispose()},
   update(dt){
    if(mode==='loading')return
    const I=app.input
+   if(labMode&&lab){
+    if(I.pressed('pause')){lab.paused=!lab.paused;labPanel?.sync();return}
+    if(lab.paused)return
+    labAccum+=lab.timeScale
+    if(labAccum<1)return
+    labAccum-=1
+    const holdHeavy=heavyHoldKeys.size>0||heavyHoldMouse||I.held?.('heavy')
+    const inp={x:Math.sign(I.axisX()),y:Math.sign(I.axisY()),action:nextAction(I),holdHeavy,retry:false}
+    audio.space(game.room??-1)
+    stepLabInput(inp)
+    if(!muted&&!node)audio.sync(game.boss?.phase||0,game.zone===1||game.zone===4,game.boss?.type||null,false)
+    return
+   }
    if(mode!=='play'){
     ui?.key(I,mode)
     if(title)stage.tick(null,cam,options)
@@ -307,8 +429,14 @@ function level(app){
    if(!muted&&!node)audio.sync(game.boss?.phase||0,game.room>=0||game.zone===1||game.zone===4,game.boss?.type||null,false)
   },
   render(r){
+   if(labMode&&lab){
+    const now=performance.now()
+    if(labLastRaf>0)recordLabDt(now-labLastRaf)
+    labLastRaf=now
+   }
    stage.scene(r,game,r.camera,options)
    if(node)return
+   if(labMode&&lab&&labOverlay)labOverlay.draw(lab.snapshot(),cam,labPerf)
    const h=game?.h
    const beat=!options.reduced&&h?.act==='execute'?h.age:0
    const push=clamp(Math.min(beat/18,(54-beat)/21))
@@ -345,6 +473,18 @@ if(!node){
  fit();window.addEventListener('resize',fit)
  document.addEventListener('fullscreenchange',()=>{fit();if(mode==='settings')open(mode,true)})
  window.addEventListener('keydown',e=>{
+  if(labMode && labPanel?.el.contains(e.target)){
+   if(e.code==='Escape'){e.target.blur();canvas.focus();e.stopImmediatePropagation();return}
+   if(e.code==='Tab'||e.code==='Space'||e.code==='Enter'||e.key.startsWith('Arrow')){
+    e.stopImmediatePropagation();return
+   }
+  }
+  if(labMode&&e.code==='F2'&&labPanel){
+   e.preventDefault();e.stopImmediatePropagation()
+   labPanel.collapse(false)
+   labPanel.el.querySelector('select').focus()
+   return
+  }
   if(e.code==='Tab'||e.code==='Space'||e.key.startsWith('Arrow'))e.preventDefault()
   if(!muted)audio.unlock()
   if(rebinding&&mode==='controls'){
@@ -356,6 +496,8 @@ if(!node){
    store('vesper.settings',options);open('controls',true);return
   }
   if(mode==='play'&&!e.repeat){
+   if(labMode&&lab?.paused)return
+   if(labMode)lastKeyDownMs=performance.now()
    if(game?.h?.act==='dead'&&(e.code==='Enter'||e.code==='Space')){retryTap=true;return}
    const act=resolveKeyAction(e.code)
    if(act==='heavy')heavyHoldKeys.add(e.code)
@@ -378,7 +520,7 @@ if(!node){
  })
  window.addEventListener('pointerup',()=>{heavyHoldMouse=false})
  canvas.addEventListener('contextmenu',e=>e.preventDefault())
- window.addEventListener('blur',()=>{heavyHoldKeys.clear();heavyHoldMouse=false;if(mode==='play'&&!demo)open('pause')})
+ window.addEventListener('blur',()=>{heavyHoldKeys.clear();heavyHoldMouse=false;if(mode==='play'&&!demo&&!labMode)open('pause')})
  ui=new Interface(command,options)
 }
 const app=await createApp({canvas,width:W,height:H,seed:1871,scenes:{level},initial:'level',input,rendererOptions:{depth:stack.depth,quality:'med',subpixel:false}})

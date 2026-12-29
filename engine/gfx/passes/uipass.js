@@ -224,8 +224,7 @@ export class UiBatch {
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this._tex);
     gl.bindVertexArray(this._vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this._vbo);
-    gl.bufferData(gl.ARRAY_BUFFER, this._cap * STRIDE, gl.STREAM_DRAW);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, this._u, 0, n * WORDS);
+    gl.bufferData(gl.ARRAY_BUFFER, this._u, gl.STREAM_DRAW, 0, n * WORDS);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
     gl.bindVertexArray(null);
     gl.disable(gl.BLEND);

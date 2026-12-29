@@ -63,10 +63,8 @@ import { createInput } from '../core/input.js';
 import { createEvents } from '../core/events.js';
 import { makeRng, hashString } from '../core/rng.js';
 import { setFrame, frameScale, peekFrame } from '../core/scale.js';
-import { createAudio } from '../audio/audio.js';
 import { installPageContract } from './debug.js';
 import { createNullRenderer } from './headless.js';
-import { scaleUi, uiUnit } from '../ui/ui.js';
 
 export { createNullRenderer };
 
@@ -285,9 +283,7 @@ export async function createApp(opts) {
 
   // ---- input / audio
   const input = opts.input && typeof opts.input.update === 'function' ? opts.input : createInput(opts.input ?? {});
-  let audio = null;
-  if (opts.audio && typeof opts.audio.play === 'function') audio = opts.audio;
-  else if (opts.audio) audio = createAudio({ ...opts.audio, muted: params.mute === true || opts.audio.muted === true });
+  const audio = opts.audio && typeof opts.audio.play === 'function' ? opts.audio : null;
 
   const app = makeApp(opts, params, renderer, input, audio, width, height);
   // pointer -> view px through the renderer's present layout (letterbox + integer scale)
@@ -484,7 +480,7 @@ function makeApp(opts, params, renderer, input, audio, width, height) {
     renderer.begin(camOut, t);
     for (let i = lo; i < stack.length; i++) { const s = stack[i].scene; if (s.render) s.render(renderer, alpha, app); }
     if (!app.fx && renderer.fx && typeof renderer.fx.clear === 'function') renderer.fx.clear();   // ?nofx=1
-    if (app.hud && renderer.ui) { const ui = app.uiUnit > 1 ? scaleUi(renderer.ui, app.uiUnit) : renderer.ui; for (let i = lo; i < stack.length; i++) { const s = stack[i].scene; if (s.drawUi) s.drawUi(ui, app); } }
+    if (app.hud && renderer.ui) { for (let i = lo; i < stack.length; i++) { const s = stack[i].scene; if (s.drawUi) s.drawUi(renderer.ui, app); } }
     if (fadeAlpha > 0 && renderer.ui) renderer.ui.rect(0, 0, width, height, fadeColor, fadeAlpha);
     renderer.end();
     if (audio && typeof audio.setListener === 'function') { audio.setListener(camOut.x + width / 2, camOut.y + height / 2); audio.update(); }
@@ -508,7 +504,7 @@ function makeApp(opts, params, renderer, input, audio, width, height) {
     frames: 0,
     hud: params.nohud !== true,
     /** px per UI unit of the batch drawUi gets (createApp({ uiUnit }); 1 = renderer.ui as it is) */
-    uiUnit: opts.uiUnit === 'frame' ? uiUnit(frameScale()) : Math.max(1, Math.round(/** @type {number} */ (opts.uiUnit) || 1)),
+    uiUnit: Math.max(1, Math.round(/** @type {number} */ (opts.uiUnit) || 1)),
     /** false with ?nofx=1 / nopasses=fx: r.fx is dropped each frame; gate your own background weather on it */
     fx: params.nofx !== true,
     /** @type {{ x: number, y: number } | null} */

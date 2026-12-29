@@ -1,5 +1,4 @@
 const {sin,cos,PI,round}=Math
-export const places=['Drowned Basilica','Ossuary','Clockwork Monastery','Garden of Martyrs','Observatory']
 const colors=[[.19,.68,1],[1,.49,.19],[1,.36,.08],[1,.48,.39],[.48,.45,1]]
 const accents=[0x8cdeff,0xffcb78,0xffaf4c,0xffddd0,0xbcb3ff]
 function portal(r,x,y,id,t){

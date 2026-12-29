@@ -48,7 +48,7 @@ At the apothecary, hold **S** and press **F** to browse, then release **S** and 
 
 Keep moving right from the first lantern. Use the folded cleaver for bleed and the extended cleaver for reach. Each wound gives you four seconds to recover orange health by attacking. Transform during a swing to lunge or retreat. Dodge timing depends on weapon weight. Duck or jump over bullets.
 
-Fire on the gold star, or time a two-handed guard just before impact. Evade red crosses. A crimson diamond marks a kneeling enemy. Face them at close range and press Light to execute.
+Fire on the gold star, or time a two-handed guard just before impact. Evade red crosses. A hollow diamond marks a kneeling enemy. Close in and face them. When the diamond fills with crimson and the wings appear, press Light to execute.
 
 Hold Down and strike to use your current technique. Vein Cut restores rally health, Crook pulls staggered infantry close, Parting Point ends in a retreat, and Vesper Bell sends waves in both directions.
 

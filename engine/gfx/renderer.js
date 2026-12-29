@@ -1988,6 +1988,7 @@ export function createRenderer(canvas, opts = {}) {
       ctx.sceneStatic = ctx.fieldStatic && hr === prevRad;
       prevGeo = hg; prevRad = hr;
       ctx.sceneEmpty = !benchMode && discs === 0 && !batch.hasEmissive && !gbuffer.emissiveInView(E.camF, g);
+      ctx.hasDynOcc = batch.hasOccluder;
       ctx.giFull = forceFull;
 
       // 3 lighting passes

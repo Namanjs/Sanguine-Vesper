@@ -30,6 +30,7 @@ precision highp usampler2D;
 const float DMAX = ${DMAX.toFixed(2)};
 const float TAU = 6.283185307179586;
 ${isFloat ? `
+#define FLOAT_HDR
 vec3 enc(vec3 v) { return v; }
 vec3 dec(vec3 v) { return v; }
 vec3 encOut(vec3 v) { return v; }
@@ -201,12 +202,28 @@ void main() {
 export const SEED_FS = /* glsl */`
 uniform sampler2D u_surf;
 uniform sampler2D u_vol;
+uniform ivec2 u_size;
 out uvec4 o_seed;
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
   bool solid = texelFetch(u_surf, p, 0).a >= 0.5;
   bool emit = abs(texelFetch(u_vol, p, 0).a) > ALPHA_MIN;
-  o_seed = uvec4(solid ? 0x80u : 0u, 0u, emit ? 64u : 0u, 64u);
+  ivec2 bestA = ivec2(0), bestB = ivec2(0);
+  int dA = 99, dB = emit ? 0 : 99;
+  for (int j = -1; j <= 1; j++) {
+    for (int i = -1; i <= 1; i++) {
+      if (i == 0 && j == 0) continue;
+      ivec2 q = p + ivec2(i, j);
+      if (q.x < 0 || q.y < 0 || q.x >= u_size.x || q.y >= u_size.y) continue;
+      int d = i * i + j * j;
+      if (d < dA && (texelFetch(u_surf, q, 0).a >= 0.5) != solid) { dA = d; bestA = ivec2(i, j); }
+      if (d < dB && abs(texelFetch(u_vol, q, 0).a) > ALPHA_MIN) { dB = d; bestB = ivec2(i, j); }
+    }
+  }
+  uint flag = solid ? 0x80u : 0u;
+  bool hasA = dA < 99, hasB = dB < 99;
+  o_seed = uvec4(flag | (hasA ? uint(bestA.x + 64) : 0u), hasA ? uint(bestA.y + 64) : 0u,
+                 hasB ? uint(bestB.x + 64) : 0u, hasB ? uint(bestB.y + 64) : 0u);
 }
 `;
 
@@ -351,13 +368,22 @@ out uvec4 o_seed;
 const int NONE = 1 << 20;
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
-  uint flag = texelFetch(u_seeds, p, 0).r & 0x80u;
-  ivec2 bestA = ivec2(NONE);          // offsets from p
-  ivec2 bestB = ivec2(NONE);
-  int dA = 0x3FFFFFFF;
-  int dB = 0x3FFFFFFF;
+  uvec4 c0 = texelFetch(u_seeds, p, 0);
+  uint flag = c0.r & 0x80u;
+  ivec2 bestA = ivec2(NONE), bestB = ivec2(NONE);
+  int dA = 0x3FFFFFFF, dB = 0x3FFFFFFF;
+  if ((c0.r & 0x7Fu) != 0u) {
+    bestA = ivec2(int(c0.r & 0x7Fu), int(c0.g)) - 64;
+    dA = bestA.x * bestA.x + bestA.y * bestA.y;
+  }
+  if (c0.b != 0u) {
+    bestB = ivec2(int(c0.b), int(c0.a)) - 64;
+    dB = bestB.x * bestB.x + bestB.y * bestB.y;
+  }
+  if (dA <= 1 && dB == 0) { o_seed = c0; return; }
   for (int j = -1; j <= 1; j++) {
     for (int i = -1; i <= 1; i++) {
+      if (i == 0 && j == 0) continue;
       ivec2 o = ivec2(i, j) * u_step;
       ivec2 q = p + o;
       if (q.x < 0 || q.y < 0 || q.x >= u_fsize.x || q.y >= u_fsize.y) continue;
@@ -571,10 +597,16 @@ vec4 march(vec2 O, vec2 dir, float tStart, float tMax, float tBase) {
   float tExit = min(tb.x, tb.y);
   float tEnd = min(tMax, tExit);
   float t = tStart;
+  vec2 puv = O * u_invSize, duv = dir * u_invSize;
+#if defined(TOP) || defined(BFIX)
+  vec3 LA = vec3(0.0);
+  float TA = 1.0, EA = 1.0;
+#else
   vec3 LA = vec3(0.0), LB = vec3(0.0);
   float TA = 1.0, TB = 1.0;          // transmittance for everything behind (absorption only)
   float EA = 1.0, EB = 1.0;          // self-occlusion INSIDE the emitter the ray is crossing (its emission
                                      // saturates at its radiance); reset when the ray leaves it
+#endif
   bool done = t >= tEnd;
   if (!done) {
     // u_maxSteps bounds the steps through EMPTY space (a ray that needs more is skimming a wall).
@@ -582,11 +614,11 @@ vec4 march(vec2 O, vec2 dir, float tStart, float tMax, float tBase) {
     // 30 px sign and go on (up to MEDIUM_STEPS such steps), instead of dying inside it.
     int budget = u_maxSteps;
     for (int i = 0; i < u_maxSteps + MEDIUM_STEPS; i++) {
-      vec2 p = O + dir * t;
-      vec2 d = textureLod(u_field, p * u_invSize, 0.0).rg * DMAX;
+      vec2 uv = puv + duv * t;
+      vec2 d = textureLod(u_field, uv, 0.0).rg * DMAX;
       g_taps += 1.0;
       if (d.y < u_hit) {
-        vec4 s = textureLod(u_surf, (p + dir * 0.75) * u_invSize, 0.0);
+        vec4 s = textureLod(u_surf, uv + duv * 0.75, 0.0);
         g_taps += 1.0;
         return vec4(LA + dec(s.rgb / max(s.a, 0.25)) * (TA * exp(-u_sigma * (t + tBase))), 0.0);
       }
@@ -595,7 +627,7 @@ vec4 march(vec2 O, vec2 dir, float tStart, float tMax, float tBase) {
       if (d.x < 2.0) {
         st = min(st, 1.0);
         if (d.x < 1.25) {
-          vec4 v = textureLod(u_vol, p * u_invSize, 0.0);
+          vec4 v = textureLod(u_vol, uv, 0.0);
           g_taps += 1.0;
           float va = abs(v.a);
           if (va > 0.001) {
@@ -610,25 +642,37 @@ vec4 march(vec2 O, vec2 dir, float tStart, float tMax, float tBase) {
             float f = v.a > 0.0 ? u_absorb.x : u_absorb.y;
             float wA = ramp(tt, u_winA);
             float aA = a * wA;
-            float aB = aA * (1.0 - fadeOut(p));
-            float kA = 1.0 - aA * f, kB = 1.0 - aB * f;
+            float kA = 1.0 - aA * f;
             LA += S * (TA * EA * aA); TA *= kA; EA *= (1.0 - aA) / max(kA, 1e-4);
+#if defined(TOP) || defined(BFIX)
+            if (TA < 0.01) return vec4(LA, 0.0);
+#else
+            float aB = aA * (1.0 - fadeOut(O + dir * t));
+            float kB = 1.0 - aB * f;
             LB += S * (TB * EB * aB); TB *= kB; EB *= (1.0 - aB) / max(kB, 1e-4);
             if (TB < 0.01) return vec4(LB, 0.0);
+#endif
           }
         }
       }
       t += st;
       if (t >= tEnd) { done = true; break; }
       if (!inside) {
-        EA = 1.0; EB = 1.0;
+        EA = 1.0;
+#if !defined(TOP) && !defined(BFIX)
+        EB = 1.0;
+#endif
         if (--budget <= 0) break;
       }
     }
     if (!done) return vec4(LA, 0.0);        // out of steps (skimming a wall): treat as blocked
   }
   if (tExit <= tMax) return vec4(LA + sky(dir) * TA, 0.0);
+#if defined(TOP) || defined(BFIX)
+  return vec4(LA, TA);
+#else
   return vec4(LB, TB);
+#endif
 }
 
 void main() {
@@ -661,13 +705,31 @@ void main() {
   g_pw[2] = hu * lk.b * (1.0 - lk.g);         g_pw[3] = hu * lk.b * lk.g;
   for (int k = 0; k < 4; k++) g_P[k] = (ui + vec2(float(k & 1), float(k >> 1)) + 0.5) * u_sU + u_poffU;
 #ifdef BFIX
-  for (int k = 0; k < 4; k++) {
-    if (g_pw[k] > 0.0) {
-      vec2 d2;
-      probePos(ivec2(ui) + ivec2(k & 1, k >> 1), u_sU, u_poffU, u_maxRelocU, g_P[k], d2);
-      g_taps += 1.0;
+  ivec2 iui = ivec2(floor(ui + u_upShift + 0.5));
+  ivec2 imax = ivec2(u_NU) - 1;
+  float clearR = u_tB + 1.5 * u_sU + 1.5;
+  bool allOpen = hasUp && safe >= clearR && X.x >= clearR && X.y >= clearR && X.x <= u_size.x - clearR && X.y <= u_size.y - clearR;
+  if (!allOpen) {
+    if (dd.y > 1.5 * u_sU + 1.5) {
+      // No solid within parent lattice reach: parent probes cannot relocate, skip 4 field fetches
+      for (int k = 0; k < 4; k++) {
+        g_P[k] = clamp(floor(g_P[k]), vec2(0.0), u_size - 1.0) + 0.5;
+      }
+    } else {
+      for (int k = 0; k < 4; k++) {
+        if (g_pw[k] > 0.0) {
+          vec2 d2;
+          probePos(ivec2(ui) + ivec2(k & 1, k >> 1), u_sU, u_poffU, u_maxRelocU, g_P[k], d2);
+          g_taps += 1.0;
+        }
+      }
     }
   }
+#ifdef FLOAT_HDR
+  bool canBilin = allOpen && iui.x >= 0 && iui.y >= 0 && iui.x < imax.x && iui.y < imax.y;
+  vec2 tapA = ui + vec2(lk.r, 0.0) + 0.5 + u_upShift;
+  vec2 tapB = ui + vec2(lk.g, 1.0) + 0.5 + u_upShift;
+#endif
 #else
   vec2 tapA = clamp(ui + vec2(lk.r, 0.0) + 0.5 + u_upShift, vec2(0.5), u_NU - 0.5);
   vec2 tapB = clamp(ui + vec2(lk.g, 1.0) + 0.5 + u_upShift, vec2(0.5), u_NU - 0.5);
@@ -688,22 +750,63 @@ void main() {
 #else
     vec2 org = vec2(float(r % u_TU), float(r / u_TU)) * u_NU;
 #ifdef BFIX
-    if (hasUp) {
+    if (allOpen) {
+#ifdef FLOAT_HDR
+      if (canBilin) {
+        rad = mix(textureLod(u_upper, (org + tapA) * u_invTexU, 0.0).rgb,
+                  textureLod(u_upper, (org + tapB) * u_invTexU, 0.0).rgb, lk.b);
+        g_taps += 2.0;
+#ifdef UDIR
+        mom = mix(textureLod(u_upperDir, (org + tapA) * u_invTexU, 0.0).rg,
+                  textureLod(u_upperDir, (org + tapB) * u_invTexU, 0.0).rg, lk.b);
+        g_taps += 2.0;
+#else
+        mom = dir * luma(rad);
+#endif
+      } else
+#endif
+      {
+        rad = vec3(0.0); mom = vec2(0.0);
+        ivec2 iorg = ivec2(r % u_TU, r / u_TU) * ivec2(u_NU);
+        for (int j = 0; j < 4; j++) {
+          if (g_pw[j] <= 0.0) continue;
+          ivec2 ituv = iorg + clamp(iui + ivec2(j & 1, j >> 1), ivec2(0), imax);
+          vec3 up = dec(texelFetch(u_upper, ituv, 0).rgb);
+          g_taps += 1.0;
+#ifdef UDIR
+          vec2 mm = texelFetch(u_upperDir, ituv, 0).rg;
+          g_taps += 1.0;
+#else
+          vec2 mm = dir * luma(up);
+#endif
+          rad += up * g_pw[j];
+          mom += mm * g_pw[j];
+        }
+      }
+    } else if (hasUp) {
       rad = vec3(0.0);
       mom = vec2(0.0);
       vec2 a = X + dir * u_t0;
+      ivec2 iorg = ivec2(r % u_TU, r / u_TU) * ivec2(u_NU);
       for (int j = 0; j < 4; j++) {
         if (g_pw[j] <= 0.0) continue;
-        vec2 seg = g_P[j] + dir * u_tB - a;
+        vec2 ep = g_P[j] + dir * u_tB;
+        vec2 seg = ep - a;
         float len = max(length(seg), 1e-3);
-        vec4 m = march(a, seg / len, max(0.0, safe - u_t0), len, u_t0);
+        float ts = max(0.0, safe - u_t0);
+        vec4 m;
+        if (ts >= len && ep.x > 0.0 && ep.y > 0.0 && ep.x < u_size.x && ep.y < u_size.y) {
+          m = vec4(0.0, 0.0, 0.0, 1.0);
+        } else {
+          m = march(a, seg / len, ts, len, u_t0);
+        }
         vec2 mm = dir * luma(m.rgb);
         if (m.a > 0.0) {
-          vec2 tuv = (org + clamp(ui + vec2(float(j & 1), float(j >> 1)) + u_upShift, vec2(0.0), u_NU - 1.0) + 0.5) * u_invTexU;
-          vec3 up = m.a * dec(textureLod(u_upper, tuv, 0.0).rgb);
+          ivec2 ituv = iorg + clamp(iui + ivec2(j & 1, j >> 1), ivec2(0), imax);
+          vec3 up = m.a * dec(texelFetch(u_upper, ituv, 0).rgb);
           g_taps += 1.0;
 #ifdef UDIR
-          mm += m.a * textureLod(u_upperDir, tuv, 0.0).rg;
+          mm += m.a * texelFetch(u_upperDir, ituv, 0).rg;
           g_taps += 1.0;
 #else
           mm += dir * luma(up);
