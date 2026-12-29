@@ -1,11 +1,11 @@
 import {tactics,learn} from './game/tactics.js'
-import {sanitizeDistricts} from './game/districts.js'
+import {createGuestStorage,exportSaveCode,importSaveCode} from './game/storage.js'
 import {createApp} from '../engine/app/app.js'
 import {Interface} from './ui/interface.js'
 import {fit,view} from './ui/display.js'
 import {W,H,END,bake,bakeInterior,stack,lighting,clamp,lamps} from './world/city.js'
 import {Stage} from './render/stage.js'
-import {Hunt,blank,key,RUNES,ARMORS,MAX_FORGE} from './game/hunt.js'
+import {Hunt,blank,key} from './game/hunt.js'
 import {pilot} from './game/pilot.js'
 import {Cathedral} from './audio/audio.js'
 import {CombatLab} from './game/lab.js'
@@ -14,31 +14,9 @@ import {LabPanel} from './ui/lab-panel.js'
 
 const node=!!globalThis.__PX_NODE_RUN__,canvas=document.getElementById('view')
 const labMode=!node&&new URLSearchParams(location.search).get('lab')==='1'
-const load=(id)=>{if(labMode&&id===key)return null;try{return JSON.parse(localStorage.getItem(id))}catch{return null}}
-const store=(id,data)=>{if(labMode)return;try{localStorage.setItem(id,JSON.stringify(data))}catch{}}
-function sanitizeSave(raw){
- if(!raw||typeof raw!=='object')return null
- const base=blank(Math.max(0,raw.cycle|0),false)
- if(Array.isArray(raw.levels)&&raw.levels.length===4)base.levels=raw.levels.map(v=>Math.max(0,v|0))
- base.echoes=Math.max(0,Number(raw.echoes)|0)
- base.lever=!!raw.lever;base.cleric=!!raw.cleric;base.valen=!!raw.valen;base.malakor=!!raw.malakor
- base.lamp=Math.max(0,Math.min(2,raw.lamp|0));base.ext=!!raw.ext;base.wpn=Math.max(0,Math.min(4,raw.wpn|0))
- base.districts=sanitizeDistricts(raw.districts)
- if(Array.isArray(raw.training))base.training=raw.training
- if(['return','keep'].includes(raw.vow))base.vow=raw.vow
- if(Array.isArray(raw.armors))base.armors=Object.keys(ARMORS).filter(id=>id==='hunter'||raw.armors.includes(id))
- if(base.armors.includes(raw.armor))base.armor=raw.armor
- base.forge=Array.from({length:5},(_,i)=>clamp(raw.forge?.[i]|0,0,MAX_FORGE))
- if(raw.kills&&typeof raw.kills==='object')base.kills=Object.fromEntries(Object.entries(raw.kills).map(([id,n])=>[id,Math.max(0,n|0)]))
- base.musicBox=!!raw.musicBox;base.npcStep=Math.max(0,raw.npcStep|0)
- if(Array.isArray(raw.loot))base.loot=raw.loot.filter(v=>typeof v==='string')
- if(Array.isArray(raw.runes))base.runes=raw.runes.filter(v=>Object.hasOwn(RUNES,v))
- if(Array.isArray(raw.equipped))base.equipped=raw.equipped.filter(v=>base.runes.includes(v)).slice(0,2)
- if(raw.stain&&typeof raw.stain==='object'&&Number.isFinite(raw.stain.x)&&Number.isFinite(raw.stain.y)&&(raw.stain.amount|0)>0){
-  base.stain={amount:Math.max(0,Number(raw.stain.amount)|0),x:raw.stain.x,y:raw.stain.y}
- }
- return base
-}
+const storage=createGuestStorage({disabled:node||labMode})
+const load=(id)=>storage.loadJson(id)
+const store=(id,data)=>storage.saveJson(id,data)
 const defaultKeys={
  light:'KeyJ',heavy:'KeyL',jump:'KeyW',step:'Space',gun:'KeyU',
  morph:'KeyE',swap:'KeyV',heal:'KeyQ',bomb:'KeyR',sacrifice:'KeyC',
@@ -46,7 +24,7 @@ const defaultKeys={
 }
 const savedOpts=load('vesper.settings')||{}
 const options={
- sound:true,music:true,sfxVol:1,musicVol:1,
+ sound:true,music:true,sfxVol:1,musicVol:1,padMode:false,
  reduced:!node&&matchMedia('(prefers-reduced-motion:reduce)').matches,
  ...savedOpts,
  keys:{...defaultKeys,...(savedOpts.keys||{})}
@@ -69,8 +47,9 @@ const input={
   12:['up'],13:['down'],14:['left'],15:['right']
  }
 }
-let ui,mode='title',title=true,game=null,stage,instance,back='title',controlsBack='settings'
-let pointer=null,keyQueue=[],rebinding=null,localSave=labMode?null:sanitizeSave(load(key)),demo=false,muted=false
+let ui,mode='title',title=true,game=null,stage,instance,back='title',controlsBack='settings',saveNotice=''
+let pointer=null,keyQueue=[],rebinding=null,localSave=labMode?null:storage.loadSave(),demo=false,muted=false
+let cachedStreet=null,cachedStreetDawn=null
 let heavyHoldKeys=new Set(),heavyHoldMouse=false,retryTap=false
 let lab=null,labOverlay=null,labPanel=null,labAccum=0,labLastRaf=0
 const labPerf={dts:[],lastDt:0,meanDt:0,p95Dt:0,maxDt:0,drops25:0,drops33:0,samples:0}
@@ -118,8 +97,9 @@ function resolveKeyAction(code){
 function open(name,keep=false){
  mode=name;pointer=null;keyQueue.length=0;heavyHoldKeys.clear();heavyHoldMouse=false;retryTap=false
  if(name!=='controls')rebinding=null
+ if(name!=='settings')saveNotice=''
  if(name!=='play'&&game)game.pending=null
- ui?.open(mode,game,localSave,title,keep,rebinding)
+ ui?.open(mode,game,localSave,title,keep,rebinding,saveNotice)
  if(!node&&name==='play')canvas.focus({preventScroll:true})
 }
 function onEvent(e){
@@ -169,23 +149,36 @@ function setup(app,home,p){
  title=home;pointer=null;keyQueue.length=0;heavyHoldKeys.clear();heavyHoldMouse=false
  app.input?.reset?.()
  report.events={};report.zones.clear();report.phases.clear()
- let env=lighting(title),world=bake(title,!!(title&&localSave?.malakor||p?.cycle))
+ const dawn=!!(title&&localSave?.malakor||p?.cycle)
+ const env=lighting(title)
+ let world,solid
+ if(!title&&cachedStreet&&cachedStreetDawn===dawn){
+  world=cachedStreet;solid=cachedStreet.mask
+ }else{
+  world=bake(title,dawn)
+  const map=world.buffers.surface
+  solid=new Uint8Array(map.w*map.h)
+  for(let i=0;i<solid.length;i++)solid[i]=+(map.albedo[i*4+3]>=128)
+  if(!title){world.mask=solid;cachedStreet=world;cachedStreetDawn=dawn}
+ }
  app.renderer.setEnvironment(env)
- const map=world.buffers.surface
- const solid=new Uint8Array(map.w*map.h)
- for(let i=0;i<solid.length;i++)solid[i]=+(map.albedo[i*4+3]>=128)
  street=title?null:world;loadedRoom=-1
- if(street)street.mask=solid
  app.setLayers(world)
  Object.assign(cam,{x:0,y:0,shakeX:0,shakeY:0})
  if(!node)canvas.style.setProperty('--zoom','1')
  stage=new Stage(app,env,title,solid)
  if(!title){
+  if(p&&!p.guestId)p.guestId=storage.guestId
   game=new Hunt(p,onEvent,saved=>{
    if(demo||labMode)return
-   localSave=structuredClone(saved);store(key,localSave)
+   if(saved.rush){
+    if(saved.bestRush&&localSave){localSave.bestRush=structuredClone(saved.bestRush);localSave=storage.saveHunt(localSave)||localSave}
+    return
+   }
+   localSave=storage.saveHunt(saved)||structuredClone(saved)
   })
-  game.save();track(true)
+  if(!p.rush)game.save()
+  track(true)
  }else game=null
  open(home?'title':'play')
 }
@@ -303,8 +296,37 @@ function command(id){
   game?.toggleRune(id.slice(5));open('dream',true);return
  }
  switch(id){
-  case 'begin':demo=false;change(false,blank());break
+  case 'begin':{
+   demo=false
+   const fresh=blank()
+   fresh.guestId=storage.guestId
+   if(localSave?.bestRush)fresh.bestRush=structuredClone(localSave.bestRush)
+   change(false,fresh);break
+  }
   case 'continue':demo=false;change(false,structuredClone(localSave||blank()));break
+  case 'exportSave':{
+   const src=(!title&&game&&!game.p.rush)?game.p:localSave
+   if(!src){saveNotice='No saved hunt to export yet.';open('settings',true);break}
+   const code=exportSaveCode(src)
+   if(navigator.clipboard?.writeText){
+    navigator.clipboard.writeText(code).then(()=>{saveNotice='Save code copied to clipboard.';if(mode==='settings')open('settings',true)})
+     .catch(()=>{window.prompt('Copy your guest save code:',code);saveNotice='Save code ready.';open('settings',true)})
+   }else{
+    window.prompt('Copy your guest save code:',code);saveNotice='Save code ready.';open('settings',true)
+   }
+   break
+  }
+  case 'importSave':{
+   const raw=window.prompt('Paste a guest save code (SV1....):')
+   if(raw===null)break
+   const res=importSaveCode(raw,storage.guestId)
+   if(!res.ok){saveNotice='Import failed: '+res.error;open('settings',true);break}
+   localSave=storage.saveHunt(res.save)||res.save
+   saveNotice='Guest save imported. Select Continue or resume to play.'
+   if(!title)change(false,structuredClone(localSave))
+   else open('settings',true)
+   break
+  }
   case 'training':open('training');break
   case 'workshop':open('workshop');break
   case 'relics':case 'moves':case 'chart':case 'ledger':case 'memory':case 'satchel':open(id);break
@@ -348,11 +370,13 @@ function command(id){
   case 'warp0':case 'warp1':case 'warp2':
    if(game?.warp(+id[4])){track(true);open('play')}
    break
-  case 'ng':case 'rush':{
+   case 'ng':case 'rush':{
    demo=false
    const p=blank((localSave?.cycle||0)+(id==='ng'?1:0),id==='rush')
+   p.guestId=storage.guestId
    if(localSave){
-    for(const prop of ['armor','armors','forge','kills','training'])if(localSave[prop]!=null)p[prop]=structuredClone(localSave[prop])
+    for(const prop of ['armor','armors','forge','kills','training','clearedAt','bestRush'])if(localSave[prop]!=null)p[prop]=structuredClone(localSave[prop])
+    p.playTicks=localSave.playTicks||0;p.deaths=localSave.deaths||0
     p.levels=[...localSave.levels];p.wpn=localSave.wpn||0;p.ext=!!localSave.ext
     p.runes=[...(localSave.runes||[])];p.equipped=[...(localSave.equipped||[])]
     p.musicBox=!!localSave.musicBox
@@ -390,6 +414,13 @@ function level(app){
   update(dt){
    if(mode==='loading')return
    const I=app.input
+   if(!node&&typeof navigator!=='undefined'&&navigator.getGamepads){
+    const pads=navigator.getGamepads()
+    for(let pi=0;pi<pads.length;pi++){
+     const gp=pads[pi];if(!gp)continue
+     if(gp.buttons.some(b=>b.pressed)||gp.axes.some(a=>Math.abs(a)>.35)){options.padMode=true;break}
+    }
+   }
    if(labMode&&lab){
     if(I.pressed('pause')){lab.paused=!lab.paused;labPanel?.sync();return}
     if(lab.paused)return
@@ -416,6 +447,7 @@ function level(app){
    const inp=demo?pilot(game):{x:Math.sign(I.axisX()),y:Math.sign(I.axisY()),action:nextAction(I),holdHeavy,retry}
    audio.space(game.room??-1)
    tactics(game);game.tick(inp);track()
+   if(!demo&&!labMode&&!game.p.rush&&game.time>0&&game.time%900===0)game.save()
    if(!muted&&!node&&!game.boss&&game.time!==stage.lastAmbience){
     stage.lastAmbience=game.time
     if(game.room===0&&game.time%166===21)audio.play('undertow')
@@ -473,6 +505,7 @@ if(!node){
  fit();window.addEventListener('resize',fit)
  document.addEventListener('fullscreenchange',()=>{fit();if(mode==='settings')open(mode,true)})
  window.addEventListener('keydown',e=>{
+  options.padMode=false
   if(labMode && labPanel?.el.contains(e.target)){
    if(e.code==='Escape'){e.target.blur();canvas.focus();e.stopImmediatePropagation();return}
    if(e.code==='Tab'||e.code==='Space'||e.code==='Enter'||e.key.startsWith('Arrow')){
@@ -505,7 +538,7 @@ if(!node){
   }
  },true)
  window.addEventListener('keyup',e=>{heavyHoldKeys.delete(e.code)})
- window.addEventListener('pointerdown',()=>{if(!muted)audio.unlock()})
+ window.addEventListener('pointerdown',()=>{options.padMode=false;if(!muted)audio.unlock()})
  canvas.addEventListener('pointerdown',e=>{
   if(mode!=='play')return
   if(game?.h?.act==='dead'){retryTap=true;return}
@@ -520,8 +553,18 @@ if(!node){
  })
  window.addEventListener('pointerup',()=>{heavyHoldMouse=false})
  canvas.addEventListener('contextmenu',e=>e.preventDefault())
- window.addEventListener('blur',()=>{heavyHoldKeys.clear();heavyHoldMouse=false;if(mode==='play'&&!demo&&!labMode)open('pause')})
+ const persistNow=()=>{if(!title&&!demo&&!labMode&&game&&!game.p.rush)game.save()}
+ window.addEventListener('pagehide',persistNow)
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)persistNow()})
+ window.addEventListener('blur',()=>{heavyHoldKeys.clear();heavyHoldMouse=false;persistNow();if(mode==='play'&&!demo&&!labMode)open('pause')})
  ui=new Interface(command,options)
+ storage.hydrateFromBackup().then(restored=>{
+  if(!restored)return
+  if(!localSave||(restored.updatedAt||0)>(localSave.updatedAt||0)){
+   localSave=restored
+   if(title&&mode==='title')open('title',true)
+  }
+ })
 }
 const app=await createApp({canvas,width:W,height:H,seed:1871,scenes:{level},initial:'level',input,rendererOptions:{depth:stack.depth,quality:'med',subpixel:false}})
 if(!node){

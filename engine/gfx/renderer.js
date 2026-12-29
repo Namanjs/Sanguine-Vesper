@@ -1970,7 +1970,7 @@ export function createRenderer(canvas, opts = {}) {
       hg = Math.imul(hg ^ camIX, 16777619); hg = Math.imul(hg ^ camIY, 16777619);
       hg = Math.imul(hg ^ layerEpoch, 16777619); hg = Math.imul(hg ^ g, 16777619);
       hg = Math.imul(hg ^ gbuffer.scrollHash(E.camF), 16777619);
-      hg = Math.imul(hg ^ batch.hash(), 16777619);
+      if (batch.hasOccluder || batch.hasEmissive) hg = Math.imul(hg ^ batch.hash(), 16777619);
       sig64[0] = E.gain[0]; sig64[1] = E.gain[1]; sig64[2] = E.lightGain; sig64[3] = lightCount;
       for (let k = 0; k < 8; k++) hg = Math.imul(hg ^ sigU[k], 16777619);
       for (let i = 0; i < lightCount; i++) {

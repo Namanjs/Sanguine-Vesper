@@ -348,6 +348,8 @@ export const stats=p=>{
  }
 }
 export const blank=(cycle=0,rush=false)=>({
+ guestId:null,playTicks:0,deaths:0,updatedAt:0,
+ clearedAt:{cleric:null,valen:null,malakor:null},bestRush:null,
  levels:[0,0,0,0],cycle,rush,echoes:0,lever:false,cleric:false,valen:false,malakor:false,
  lamp:0,stain:null,ext:false,wpn:0,
  armor:'hunter',armors:['hunter'],forge:[0,0,0,0,0],kills:{},
@@ -355,16 +357,16 @@ export const blank=(cycle=0,rush=false)=>({
  districts:blankDistricts()
 })
 export const ARTS={
- cleaver:{name:'Vein cut',desc:'Low cut that restores rally health and builds bleed',cost:18,style:'rising',wind:9,recovery:18,power:19,poise:10,bleed:52,rallyMult:1,weight:4,drive:3},
- cleaverExt:{name:'Crook',desc:'Hook lighter foes and drag them within reach',cost:26,style:'cleaverSweep',wind:15,recovery:23,power:31,poise:50,rallyMult:.3,weight:5,drive:1},
- silver:{name:'Parting point',desc:'Piercing thrust followed by a retreat',cost:21,style:'thrust',thrust:true,pierce:true,wind:10,recovery:19,power:34,poise:26,rallyMult:.25,weight:4,drive:4},
- reliquary:{name:'Vesper bell',desc:'Armored blow that sends a shockwave both ways',cost:44,style:'greatCleave',heavy:true,playerArmor:true,wind:26,recovery:32,power:68,poise:98,rallyMult:.3,weight:8,drive:1},
- flail:{name:'Censer lash',desc:'Spinning iron snap that cracks shields and posture',cost:22,style:'overhead',shieldBreak:true,wind:12,recovery:20,power:32,poise:58,bleed:18,rallyMult:.42,weight:6,drive:2.5},
- flailExt:{name:'Chain sweep',desc:'Wide uncoiled whip arc that lashes distant crowds',cost:28,style:'cleaverSweep',wind:15,recovery:23,power:38,poise:46,bleed:28,rallyMult:.36,weight:6,drive:1.5},
- hammer:{name:'Sanctum strike',desc:'Crushing blunt blow that breaks guards and armor',cost:24,style:'overhead',heavy:true,crush:true,shieldBreak:true,wind:14,recovery:21,power:44,poise:72,rallyMult:.45,weight:7,drive:3},
- hammerExt:{name:'Bell toll',desc:'Armored earthshaker slam sending dual shockwaves',cost:46,style:'greatCleave',heavy:true,crush:true,shieldBreak:true,playerArmor:true,wind:28,recovery:34,power:76,poise:115,rallyMult:.45,weight:9,drive:.8},
- twins:{name:'Mercy lunge',desc:'Blinding forward stab that slips past armor',cost:16,style:'thrust',thrust:true,pierce:true,wind:8,recovery:15,power:28,poise:18,bleed:38,rallyMult:.45,weight:3,drive:5.5},
- twinsExt:{name:'Crimson flurry',desc:'Relentless dual-blade rush with rapid bleed and rally',cost:20,style:'lunge',multiHit:true,wind:7,recovery:16,power:22,poise:16,bleed:34,rallyMult:.75,weight:3,drive:4.8}
+ cleaver:{name:'Vein cut',desc:'Low cut that restores rally health and builds bleed',cost:18,style:'rising',wind:9,recovery:18,power:22,poise:12,bleed:56,rallyMult:1,weight:4,drive:3},
+ cleaverExt:{name:'Crook',desc:'Hook lighter foes and drag them within reach',cost:24,style:'cleaverSweep',wind:15,recovery:23,power:36,poise:54,rallyMult:.32,weight:5,drive:1},
+ silver:{name:'Parting point',desc:'Piercing thrust followed by a retreat',cost:20,style:'thrust',thrust:true,pierce:true,wind:10,recovery:19,power:38,poise:30,rallyMult:.28,weight:4,drive:4},
+ reliquary:{name:'Vesper bell',desc:'Armored blow that sends a shockwave both ways',cost:40,style:'greatCleave',heavy:true,playerArmor:true,wind:26,recovery:32,power:98,poise:112,rallyMult:.38,weight:8,drive:1},
+ flail:{name:'Censer lash',desc:'Spinning iron snap that cracks shields and posture',cost:20,style:'overhead',shieldBreak:true,wind:12,recovery:20,power:44,poise:68,bleed:22,rallyMult:.45,weight:6,drive:2.5},
+ flailExt:{name:'Chain sweep',desc:'Wide uncoiled whip arc that lashes distant crowds',cost:25,style:'cleaverSweep',wind:15,recovery:23,power:52,poise:56,bleed:34,rallyMult:.4,weight:6,drive:1.5},
+ hammer:{name:'Sanctum strike',desc:'Crushing blunt blow that breaks guards and armor',cost:22,style:'overhead',heavy:true,crush:true,shieldBreak:true,wind:14,recovery:21,power:62,poise:84,rallyMult:.48,weight:7,drive:3},
+ hammerExt:{name:'Bell toll',desc:'Armored earthshaker slam sending dual shockwaves',cost:42,style:'greatCleave',heavy:true,crush:true,shieldBreak:true,playerArmor:true,wind:28,recovery:34,power:112,poise:132,rallyMult:.5,weight:9,drive:.8},
+ twins:{name:'Mercy lunge',desc:'Blinding forward stab that slips past armor',cost:16,style:'thrust',thrust:true,pierce:true,wind:8,recovery:15,power:32,poise:20,bleed:42,rallyMult:.48,weight:3,drive:5.5},
+ twinsExt:{name:'Crimson flurry',desc:'Relentless dual-blade rush with rapid bleed and rally',cost:18,style:'lunge',multiHit:true,wind:7,recovery:16,power:25,poise:18,bleed:38,rallyMult:.78,weight:3,drive:4.8}
 }
 export function weaponStance(wpn,ext){
  if(wpn===1){
@@ -1234,6 +1236,8 @@ export class Hunt {
    }
    if(e.boss){
     this.darts=[];this.waves=[];this.pillars=[];this.p[e.type]=true
+    if(!this.p.clearedAt)this.p.clearedAt={cleric:null,valen:null,malakor:null}
+    if(!this.p.clearedAt[e.type])this.p.clearedAt[e.type]=Date.now()
     if(BOSS_LINES[e.type]?.die)this.say(...BOSS_LINES[e.type].die,'voiceBoss',200)
     if(e.type==='cleric'){
      this.p.lamp=1;this.banner('Lantern Lit','Great Iron Bridge   ·   + '+reward,180)
@@ -1244,6 +1248,13 @@ export class Hunt {
      if(this.p.rush){this.vials=6;this.h.hp=stats(this.p).health;this.bullets=14;this.bloodBullets=0;this.bombs=4;this.papers=2}
     }else{
      this.banner('Nightmare Slain','Archbishop Malakor   ·   + '+reward,224);this.victory=225
+     if(this.p.rush&&this.rushStats){
+      const rank=bossRank(this.rushStats),order={B:0,A:1,S:2,'S+':3}
+      const prev=this.p.bestRush
+      if(!prev||order[rank]>order[prev.rank]||(order[rank]===order[prev.rank]&&this.rushStats.ticks<prev.ticks)){
+       this.p.bestRush={rank,ticks:this.rushStats.ticks,hits:this.rushStats.hits,parries:this.rushStats.parries,at:Date.now()}
+      }
+     }
     }
     const gift=gifts[e.type]
     if(!this.p.rush&&!this.p.runes.includes(gift)){
@@ -1347,6 +1358,7 @@ export class Hunt {
  onPlayerDeath(attacker){
   const h=this.h
   this.act(h,'dead',158);this.banner('You Died','',157);this.deaths++
+  this.p.deaths=(this.p.deaths|0)+1
   const killer=attacker?.boss?attacker:this.boss
   if(killer&&BOSS_LINES[killer.type]?.kill)this.say(...BOSS_LINES[killer.type].kill,'voiceBoss',170)
   if(this.p.rush){
@@ -2499,6 +2511,7 @@ export class Hunt {
   }
   if(this.freeze>0){this.freeze--;return}
   this.time++
+  if(!this.victory)this.p.playTicks=(this.p.playTicks|0)+1
   if(this.p.rush&&!this.victory&&this.h.act!=='dead'&&this.rushStats)this.rushStats.ticks++
   if(this.introTicks>0)this.introTicks--
   if(this.lightning>0)this.lightning--

@@ -238,7 +238,7 @@ function skyline(ctx,title,dawn){
   p.roofs(x,y,w,127);x+=w-rng.int(1,6)
  }
  if(title){p.needle(237,98,293,25,2);p.needle(511,17,276,40,2)}
- settlePlane(l.sky,95);settlePlane(l.sky,95)
+ settlePlane(l.sky,95)
  for(let layer of [l.bg3,l.bg2,l.bg1])settlePlane(layer,68)
  for(let l1 of [l.bg1,l.bg2])bakeOcclusion(l1,{reach:3})
 }

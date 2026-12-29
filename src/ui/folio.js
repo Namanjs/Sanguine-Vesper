@@ -79,5 +79,12 @@ export function relicBook(p){
  ][i]}</p></section>`).join('')+'</div>'
 }
 export function remembrance(p){
- return '<div class="memories">'+memories.map(([id,name,desc])=>`<section>${p[id]?portrait(id):''}<b>✥ &nbsp; ${p[id]?name:'Unclaimed'}</b><p>${p[id]?desc:creatures[id][0]}</p></section>`).join('')+'</div>'
+ const bossTotal=(p?.cleric?1:0)+(p?.valen?1:0)+(p?.malakor?1:0)
+ const totalSec=Math.max(0,Math.floor((p?.playTicks||0)/60))
+ const mins=Math.floor(totalSec/60),secs=totalSec%60
+ const timeStr=mins>=60?`${Math.floor(mins/60)}h ${String(mins%60).padStart(2,'0')}m`:`${mins}m ${String(secs).padStart(2,'0')}s`
+ return `<div class="minor">${bossTotal}/3 bosses felled · ${timeStr} played · ${p?.deaths||0} deaths${p?.bestRush?.rank?' · Rush '+p.bestRush.rank:''}</div><div class="memories">`+memories.map(([id,name,desc])=>{
+  const when=p?.clearedAt?.[id]?new Date(p.clearedAt[id]).toLocaleDateString():''
+  return `<section>${p[id]?portrait(id):''}<b>✥ &nbsp; ${p[id]?name:'Unclaimed'}${when?' <small>· '+when+'</small>':''}</b><p>${p[id]?desc:creatures[id][0]}</p></section>`
+ }).join('')+'</div>'
 }

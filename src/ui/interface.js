@@ -1,4 +1,5 @@
 import {paths,cost} from '../game/tactics.js'
+import {summarizeSave} from '../game/storage.js'
 import {portrait,weaponPrint} from '../render/engraving.js'
 import {arms,chart,ledger,remembrance,ending,relicBook} from './folio.js'
 import {ARMORS,MAX_FORGE,attributes,stats,bosses,weaponStance,ARTS,RUNES,bossRank} from '../game/hunt.js'
@@ -23,7 +24,12 @@ const paperIcon=icon('<path fill="#5c2a1a" d="M6 4H18V20H6Z"/><path fill="#ff842
 const boxIcon=icon('<rect x="4" y="8" width="16" height="12" fill="#4f3524" stroke="#e6bf80" stroke-width="1.4"/><path d="M4 8L12 4L20 8M12 12V16M10 14H14" stroke="#ffe194" stroke-width="1.4"/>')
 const sound=on=>icon('<path d="M3 9V15H7L13 20V4L7 9Z" stroke-width="1.6"/>'+(on?'<path d="M16 8Q20 12 16 16M19 5Q25 12 19 19" stroke-width="1.6"/>':'<path d="M16 9L22 15M22 9L16 15" stroke-width="2"/>'))
 const screen=icon('<path d="M3 9V3H9M15 3H21V9M21 15V21H15M3 15V21H9" stroke-width="1.8"/>')
-export function keyLabel(code){
+const PAD_LABELS={
+ light:'X',heavy:'RT',jump:'A',step:'B',gun:'LB',morph:'RB',swap:'RS',
+ heal:'Y',bomb:'D-Down',sacrifice:'Back',paper:'D-Left',musicBox:'D-Right',use:'LS'
+}
+export function keyLabel(code,act=null,padMode=false){
+ if(padMode&&act&&PAD_LABELS[act])return PAD_LABELS[act]
  if(!code)return '?'
  if(code.startsWith('Key'))return code.slice(3)
  if(code.startsWith('Digit'))return code.slice(5)
@@ -85,7 +91,7 @@ export class Interface {
    else desc.textContent='Return to the waking world'
   }
  }
- open(mode,g,save,fromTitle,keep=false,listening=null){
+ open(mode,g,save,fromTitle,keep=false,listening=null,notice=''){
   const o=this.opts,k=o.keys||{}
   this.listening=listening
   $('stage').classList.toggle('title',fromTitle)
@@ -99,7 +105,8 @@ export class Interface {
    }else{
     rows=[['begin','Begin Hunt'],['guide','Hunter’s Guide'],['settings','Settings']]
    }
-   html=frame+`<div class="identity">${seal}<h1><span>Sanguine</span><span>Vesper</span></h1>${flour}</div>
+   const guestLine=save?`<div class="minor">${summarizeSave(save)}</div>`:''
+   html=frame+`<div class="identity">${seal}<h1><span>Sanguine</span><span>Vesper</span></h1>${flour}${guestLine}</div>
    <div class="choices">${buttons(rows)}</div>
    <div class="legend"><kbd>↑</kbd><kbd>↓</kbd> Navigate <i></i> <kbd>Enter</kbd> Select</div>
    <div class="corner-tools"><button name="mute" title="Toggle sound" aria-label="Toggle sound">${sound(o.sound)}</button><button name="full" title="Fullscreen" aria-label="Fullscreen">${screen}</button></div>`
@@ -124,12 +131,16 @@ export class Interface {
    }else if(mode==='settings'){
     head='Settings'
     const pct=v=>Math.round((v??1)*100)+'%'
+    const activeSave=(!fromTitle&&g&&!g.p.rush)?g.p:save
+    inside=`<div class="minor">${summarizeSave(activeSave)}</div>${notice?`<p>${notice}</p>`:''}`
     rows=[
      ['mute','Sound   ·   '+(o.sound?'On':'Off')],
      ['sfxVol','SFX Volume   ·   '+pct(o.sfxVol)],
      ['music','Music   ·   '+(o.music?'On':'Off')],
      ['musicVol','Music Volume   ·   '+pct(o.musicVol)],
      ['controls','Controls & Keybinds'],
+     ['exportSave','Copy Guest Save Code'],
+     ['importSave','Import Guest Save Code'],
      ['motion','Reduced motion   ·   '+(o.reduced?'On':'Off')],
      ['full',document.fullscreenElement?'Exit fullscreen':'Fullscreen'],
      ['back','Back']
@@ -257,7 +268,9 @@ export class Interface {
   }
   if(b?.desperationReady||b?.attack?.desperation)condHtml+='<span>Last rite</span>'
   if(g.introTicks>0&&b&&!b.miniboss)condHtml+='<span>'+(['The broken span','The graves','High altar'][b.type==='cleric'?0:b.type==='valen'?1:2])+'</span>'
-  if((h.crouch&&q?.id!=='trial')||h.attack?.technique)condHtml+='<span>'+(h.crouch?'↓ + '+keyLabel(k.light)+' · ':'')+art.name+' · '+art.cost+' SP</span>'
+  const pad=!!this.opts.padMode
+  const kl=(act)=>keyLabel(k[act],act,pad)
+  if((h.crouch&&q?.id!=='trial')||h.attack?.technique)condHtml+='<span>'+(h.crouch?'↓ + '+kl('light')+' · ':'')+art.name+' · '+art.cost+' SP</span>'
   if(st.twoHand&&h.sp<10&&h.act==='idle')condHtml+='<span>Guard · need 10 SP</span>'
   if(h.counterTime)condHtml+='<span>Riposte</span>'
   if(h.rallyTime&&h.rally>0)condHtml+='<span>Rally '+Math.ceil(h.rallyTime/60)+'s</span>'
@@ -268,20 +281,20 @@ export class Interface {
   const wpn=h.wpn||0
   const edge=((wpn===0||wpn===2||wpn===4)&&g.p.loot.includes('trial-vestry'))||((wpn===1||wpn===2||wpn===3)&&g.p.loot.includes('trial-ossuary'))
   const rank=g.p.forge?.[wpn]||0
-  const data=`${rank}|${edge?1:0}|${g.vials}|${g.bullets}|${g.bloodBullets}|${g.bombs}|${g.papers}|${fireActive?1:0}|${g.p.musicBox?1:0}|${h.ext?1:0}|${wpn}|${k.heal}|${k.gun}|${k.bomb}|${k.paper}|${k.musicBox}|${k.morph}|${k.swap}`
+  const data=`${pad?1:0}|${rank}|${edge?1:0}|${g.vials}|${g.bullets}|${g.bloodBullets}|${g.bombs}|${g.papers}|${fireActive?1:0}|${g.p.musicBox?1:0}|${h.ext?1:0}|${wpn}|${k.heal}|${k.gun}|${k.bomb}|${k.paper}|${k.musicBox}|${k.morph}|${k.swap}`
   if(data!==this.tools){
    const bb=g.bloodBullets>0?`<em>+${g.bloodBullets}</em>`:''
    const offhand=st.twoHand
-    ? `<i class="key">${keyLabel(k.gun)}</i>${shield}<b class="guard">Guard</b>`
-    : `<i class="key">${keyLabel(k.gun)}</i>${round}<b>${g.bullets}</b>${bb}`
-   const paperHtml=`<i class="key">${keyLabel(k.paper)}</i>${paperIcon}<b class="${fireActive?'lit':''}">${g.papers}</b>`
-   const boxHtml=g.p.musicBox?`<i class="key">${keyLabel(k.musicBox)}</i>${boxIcon}`:''
+    ? `<i class="key">${kl('gun')}</i>${shield}<b class="guard">Guard</b>`
+    : `<i class="key">${kl('gun')}</i>${round}<b>${g.bullets}</b>${bb}`
+   const paperHtml=`<i class="key">${kl('paper')}</i>${paperIcon}<b class="${fireActive?'lit':''}">${g.papers}</b>`
+   const boxHtml=g.p.musicBox?`<i class="key">${kl('musicBox')}</i>${boxIcon}`:''
    write(el.tools,
-    `<i class="key">${keyLabel(k.heal)}</i>${vial}<b>${g.vials}</b>`+
+    `<i class="key">${kl('heal')}</i>${vial}<b>${g.vials}</b>`+
     offhand+
-    `<i class="key">${keyLabel(k.bomb)}</i>${flask}<b>${g.bombs}</b>`+
+    `<i class="key">${kl('bomb')}</i>${flask}<b>${g.bombs}</b>`+
     paperHtml+boxHtml+
-    `<span><i class="key">${keyLabel(k.morph)}</i>${st.name}${rank?' +'+rank:''}${edge?' ✦':''} <small class="trait">${st.trait}</small> <i class="key">${keyLabel(k.swap)}</i></span>`
+    `<span><i class="key">${kl('morph')}</i>${st.name}${rank?' +'+rank:''}${edge?' ✦':''} <small class="trait">${st.trait}</small> <i class="key">${kl('swap')}</i></span>`
    )
    this.tools=data
   }
@@ -319,10 +332,10 @@ export class Interface {
   const aboveBoss=!!b,execOn=!!execute
   if(aboveBoss!==this._aboveBoss){this._aboveBoss=aboveBoss;promptEl.classList.toggle('above-boss',aboveBoss)}
   if(execOn!==this._exec){this._exec=execOn;promptEl.classList.toggle('execution',execOn)}
-  write(promptEl,execute?`<kbd>LMB</kbd> <kbd>${keyLabel(k.light)}</kbd> Visceral execution`:approach || (showPrompt?`<kbd>${keyLabel(k.use)}</kbd> &nbsp;${q.label}${q.trial?' &nbsp; · &nbsp; Hold ↓ for trial':''}`:''))
+  write(promptEl,execute?(pad?`<kbd>${kl('light')}</kbd> Visceral execution`:`<kbd>LMB</kbd> <kbd>${kl('light')}</kbd> Visceral execution`):approach || (showPrompt?`<kbd>${kl('use')}</kbd> &nbsp;${q.label}${q.trial?' &nbsp; · &nbsp; Hold ↓ for trial':''}`:''))
   const showHint=!(g.room>=0)&&!h.crouch&&!b&&!execute&&!opening&&!showPrompt&&!dlg&&!g.p.rush&&!g.p.cleric&&!g.p.lever&&g.zone===0&&h.x<260&&h.act!=='dead'
   const defense=st.twoHand?'Deflect at impact':'Shoot on gold star'
-  write(el.hint,showHint?`<kbd>LMB</kbd> Strike · <kbd>${keyLabel(k.heavy)}</kbd> Hold to charge · <kbd>RMB</kbd> ${defense} · <kbd>${keyLabel(k.step)}</kbd> Dodge · <kbd>${keyLabel(k.jump)}</kbd> Jump · <kbd>S</kbd> Duck`:'')
+  write(el.hint,showHint?(pad?`<kbd>X</kbd> Strike · <kbd>RT</kbd> Hold to charge · <kbd>LB</kbd> ${defense} · <kbd>B</kbd> Dodge · <kbd>A</kbd> Jump`:`<kbd>LMB</kbd> Strike · <kbd>${kl('heavy')}</kbd> Hold to charge · <kbd>RMB</kbd> ${defense} · <kbd>${kl('step')}</kbd> Dodge · <kbd>${kl('jump')}</kbd> Jump · <kbd>S</kbd> Duck`):'')
   const big=t&&['You Died','Prey Slaughtered','Nightmare Slain','Lantern Lit','Shortcut Opened'].includes(t.title)
   const bCls=big?'great'+(t.title==='You Died'?' death':''):''
   if(bCls!==this._bannerCls){this._bannerCls=bCls;el.banner.className=bCls}
